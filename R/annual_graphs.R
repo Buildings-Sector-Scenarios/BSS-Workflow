@@ -12,8 +12,9 @@ theme_set(theme_bw())
 
 # ---- scenarios & IO -----------------------------------------------------------
 # All scenarios available in your TSVs (unchanged)
-scenarios <- c("brk", "fossil", "accel", "aeo", "ref", "state",
-               "dual_switch", "high_switch", "min_switch")
+# v1: c("brk", "fossil", "accel", "aeo", "ref", "state", "dual_switch", "high_switch", "min_switch")
+scenarios <- c("aeo", "ref", "fossil", "first_cost", "agg", "agg_elec",
+               "agg_elec_dual", "agg_elec_hdc", "agg_neutral")
 
 # scenario used to keep the baseline rows (unchanged)
 scenario_for_baseline <- "aeo"
@@ -58,7 +59,7 @@ mm_long <- pivot_longer(
 # this is the order they'll be shown in facet plots, etc
 to <- c(
   baseline      = "Baseline",
-  aeo           = "AEO 2025",
+  aeo           = "AEO 2026",
   ref           = "Reference",
   fossil        = "Fossil Favorable",
   stated_policies = "Stated Policies",
@@ -71,7 +72,14 @@ to <- c(
   ineff         = "Inefficient",
   dual_switch   = "Dual Switch",
   high_switch   = "High Switch",
-  min_switch    = "Min Switch"
+  min_switch    = "Min Switch",
+  # v2 scenarios (labels are placeholders -- confirm publication names)
+  first_cost    = "First Cost",
+  agg           = "Aggressive",
+  agg_elec      = "Aggressive Electric",
+  agg_elec_dual = "Aggressive Electric, Dual Fuel",
+  agg_elec_hdc  = "Aggressive Electric, High Data Center",
+  agg_neutral   = "Aggressive Fuel-Neutral"
 )
 
 # sector labels
@@ -112,13 +120,17 @@ states <- c("WA","CA","MA","FL")
 state_height<-length(states)*1.8
 
 # ---- scenario-set helper & plotting -------------------------------------------
-# Three sets (ALWAYS start with "AEO 2025" = turnover "baseline"):
-#   S1: AEO 2025, Fossil Favorable, State and Local Action, Breakthrough
-#   S2: AEO 2025, Reference, Accelerated Innovation
-#   S3: AEO 2025, Dual Switch, High Switch, Min Switch
-set1_codes <- c("aeo","ref","fossil","state","accel","brk")
-set2_codes <- c("aeo","min_switch","dual_switch","high_switch")
-setall_codes <- c("aeo","ref","fossil","state","accel","brk","min_switch","dual_switch","high_switch")
+# Scenario sets (ALWAYS start with "AEO 2026" = turnover "baseline"):
+#   S1: core range -- AEO, Reference, Fossil, First Cost, Agg. Fuel-Neutral, Agg. Electric, Aggressive
+#   S2: Agg. Electric sensitivities -- dual fuel backup, high data center load
+# v1 sets:
+# set1_codes <- c("aeo","ref","fossil","state","accel","brk")
+# set2_codes <- c("aeo","min_switch","dual_switch","high_switch")
+# setall_codes <- c("aeo","ref","fossil","state","accel","brk","min_switch","dual_switch","high_switch")
+# v2 sets: S1 = core range, S2 = agg_elec sensitivities (dual fuel, high data center)
+set1_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","agg")
+set2_codes <- c("aeo","agg_elec","agg_elec_dual","agg_elec_hdc")
+setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","agg","agg_elec_dual","agg_elec_hdc")
 
 # factor & filter to a given set while preserving desired order
 .make_factor <- function(df, codes) {

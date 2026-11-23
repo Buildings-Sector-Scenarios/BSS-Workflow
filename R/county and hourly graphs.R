@@ -25,7 +25,8 @@ filename_prefix <- ""
 graph_dir <- "graphs/county_hourly" #directory where the graphs will be written
 
 # scenarios
-scenarios<-c("aeo", "ref", "fossil", "state", "accel", "brk", "dual_switch", "high_switch", "min_switch")
+# v1: scenarios<-c("aeo", "ref", "fossil", "state", "accel", "brk", "dual_switch", "high_switch", "min_switch")
+scenarios<-c("aeo", "ref", "fossil", "first_cost", "agg", "agg_elec", "agg_elec_dual", "agg_elec_hdc", "agg_neutral")
 # scenario to get the baseline (AEO 2023) data from
 scenario_for_baseline <- "aeo"
 
@@ -67,7 +68,7 @@ geo_counties<-read_csv("../map_meas/emm_county_map.csv") %>% filter(subregion!="
 # Scout scenarios -- every value of "turnover" should be here
 # this is the order they'll be shown in the plots
 to<-c(baseline="baseline",
-      aeo="AEO 2025",
+      aeo="AEO 2026",
       ref="Reference",
       fossil="Fossil Favorable",
       stated_policies="Stated Policies",
@@ -80,7 +81,14 @@ to<-c(baseline="baseline",
       ineff="Inefficient",
       dual_switch="Dual Switch",
       high_switch="High Switch",
-      min_switch="Min Switch"
+      min_switch="Min Switch",
+      # v2 scenarios (labels are placeholders -- confirm publication names)
+      first_cost="First Cost",
+      agg="Aggressive",
+      agg_elec="Aggressive Electric",
+      agg_elec_dual="Aggressive Electric, Dual Fuel",
+      agg_elec_hdc="Aggressive Electric, High Data Center",
+      agg_neutral="Aggressive Fuel-Neutral"
 )
 # sector
 s_label<-c(com="Commercial",res="Residential",all="All Buildings")
