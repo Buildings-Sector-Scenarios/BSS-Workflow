@@ -483,13 +483,13 @@ Gap - Data Centers	Computers and Electronics	com_gap_ann_1	com_gap_ann_1	com_fla
 (R) Best NGHP TS (NG Furnace)	Heating (Equip.)	res_hvac_ann_10	res_hvac_ann_10	res_heating_ts_15	res_heating_ts_2	res	Furnace, NG	NGHP	Furnace, NG	NGHP
 (R) Best NGHP TS (NG Boiler)	Cooling (Equip.)	res_hvac_ann_10	res_hvac_ann_10	res_cooling_ts_1	res_cooling_ts_1	res	AC	NGHP	AC	NGHP
 (R) Best NGHP TS (NG Boiler)	Heating (Equip.)	res_hvac_ann_10	res_hvac_ann_10	res_heating_ts_2	res_heating_ts_2	res	Boiler, NG	NGHP	Boiler, NG	NGHP
-(R) Best NGHP TS (NG Heat, No Cool)	Cooling (Equip.)	res_hvac_ann_62	res_hvac_ann_62	res_cooling_ts_0	res_cooling_ts_1	res	none	NGHP	none	NGHP
+(R) Best NGHP TS (NG Heat, No Cool)	Cooling (Equip.)	res_hvac_ann_62	res_hvac_ann_63	res_cooling_ts_0	res_cooling_ts_1	res	none	NGHP	none	NGHP
 (R) Best NGHP TS (NG Heat, No Cool)	Heating (Equip.)	res_hvac_ann_62	res_hvac_ann_62	res_heating_ts_2	res_heating_ts_2	res	Heating, NG	NGHP	Heating, NG	NGHP
 (R) Brk. NGHP TS (NG Furnace)	Cooling (Equip.)	res_hvac_ann_10	res_hvac_ann_10	res_cooling_ts_1	res_cooling_ts_1	res	AC	NGHP	AC	NGHP
 (R) Brk. NGHP TS (NG Furnace)	Heating (Equip.)	res_hvac_ann_10	res_hvac_ann_10	res_heating_ts_15	res_heating_ts_2	res	Furnace, NG	NGHP	Furnace, NG	NGHP
 (R) Brk. NGHP TS (NG Boiler)	Cooling (Equip.)	res_hvac_ann_10	res_hvac_ann_10	res_cooling_ts_1	res_cooling_ts_1	res	AC	NGHP	AC	NGHP
 (R) Brk. NGHP TS (NG Boiler)	Heating (Equip.)	res_hvac_ann_10	res_hvac_ann_10	res_heating_ts_2	res_heating_ts_2	res	Boiler, NG	NGHP	Boiler, NG	NGHP
-(R) Brk. NGHP TS (NG Heat, No Cool)	Cooling (Equip.)	res_hvac_ann_62	res_hvac_ann_62	res_cooling_ts_0	res_cooling_ts_1	res	none	NGHP	none	NGHP
+(R) Brk. NGHP TS (NG Heat, No Cool)	Cooling (Equip.)	res_hvac_ann_62	res_hvac_ann_63	res_cooling_ts_0	res_cooling_ts_1	res	none	NGHP	none	NGHP
 (R) Brk. NGHP TS (NG Heat, No Cool)	Heating (Equip.)	res_hvac_ann_62	res_hvac_ann_62	res_heating_ts_2	res_heating_ts_2	res	Heating, NG	NGHP	Heating, NG	NGHP
 (R) Brk. HP Pt. FS (NG Frn.) & Env.++	Cooling (Equip.)	res_hvac_ann_10	res_hvac_ann_19	res_cooling_ts_1	res_cooling_ts_8	res	AC	ASHP, breakthrough with fossil backup and env ++	AC	ASHP, breakthrough with fossil backup
 (R) Brk. HP Pt. FS (NG Frn.) & Env.++	Heating (Equip.)	res_hvac_ann_10	res_hvac_ann_19	res_heating_ts_15	res_heating_ts_11	res	Furnace, NG	ASHP, breakthrough with fossil backup and env ++	Furnace, NG	ASHP, breakthrough with fossil backup
