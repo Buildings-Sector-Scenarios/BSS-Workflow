@@ -2635,7 +2635,7 @@ def main(opts):
     if opts.gen_scoutdata:
         s3, athena = get_boto3_clients()
         gen_scoutdata(s3, athena, cfg)
-        # run_r_script("annual_graphs.R")
+        run_r_script("annual_graphs.R")
 
     # disaggregate to county hourly; one table per sector, year, scenario combination
     if opts.gen_county:
