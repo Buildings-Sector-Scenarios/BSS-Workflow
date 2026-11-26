@@ -57,30 +57,8 @@ mm_long <- pivot_longer(
 # labels for turnover (scenario) facets
 # Scout scenarios -- every value of "turnover" should be here
 # this is the order they'll be shown in facet plots, etc
-to <- c(
-  baseline      = "Baseline",
-  aeo           = "AEO 2026",
-  ref           = "Reference",
-  fossil        = "Fossil Favorable",
-  stated_policies = "Stated Policies",
-  mid           = "Mid",
-  high          = "High",
-  state         = "State and Local Action",
-  accel         = "Accelerated Innovation",
-  breakthrough  = "Breakthrough",
-  brk           = "Breakthrough",
-  ineff         = "Inefficient",
-  dual_switch   = "Dual Switch",
-  high_switch   = "High Switch",
-  min_switch    = "Min Switch",
-  # v2 scenarios (labels are placeholders -- confirm publication names)
-  first_cost    = "First Cost",
-  agg           = "Aggressive",
-  agg_elec      = "Aggressive Electric",
-  agg_elec_dual = "Aggressive Electric, Dual Fuel",
-  agg_elec_hdc  = "Aggressive Electric, High Data Center",
-  agg_neutral   = "Aggressive Fuel-Neutral"
-)
+# scenario labels (to, to_wrap) are shared with "county and hourly graphs.R"
+source("scenario_labels.R")
 
 # sector labels
 sec <- c(com = "Commercial", res = "Residential", all = "All Buildings")
@@ -109,6 +87,60 @@ colors <- c(
   "#653215", "#a65628", "#cc997f",
   "#5d5d5d", "#999999", "gray80"
 )
+
+# ---- fixed color maps ----------------------------------------------------------
+# scale_fill_manual(values = <unnamed vector>) hands out colors in the order of the
+# categories present in each plot, so the same technology changed color between
+# plots and runs. These named maps pin each end use / fuel / technology to a color.
+extra_colors <- c(
+  "#0b2b45", "#6baed6", "#deebf7", "#54060a", "#fb6a4a", "#fee0d2",
+  "#7a5f12", "#d9a400", "#fffbd5", "#3a1a40", "#c39bd3", "#f3e8f6",
+  "#7a3b00", "#fdae6b", "#fff1e0", "#1a4419", "#a1d99b", "#edf8e9",
+  "#3d1e0c", "#d08c60", "#eedccf", "#333333", "#cccccc", "gray95"
+)
+all_colors <- c(colors, extra_colors)
+
+# end uses: same colors as before when all 9 are present
+eu_colors <- setNames(colors[seq_along(eu)], sort(names(eu)))
+
+fuel_colors <- c(
+  Biomass = "#1e4c71", `Distillate/Other` = "#377eb8", `Natural Gas` = "#b3cde3",
+  Propane = "#8d0c0d", `Other fossil` = "#5d5d5d", Electric = "#ffce3b"
+)
+
+# main heating / water heating technologies: pinned to the colors used in v1.1 plots
+# (ASHP and commercial HP share colors; they never appear in the same plot)
+tech_fixed <- c(
+  `ASHP, best` = "#1e4c71", `ASHP, best with fossil backup` = "#377eb8",
+  `ASHP, breakthrough` = "#b3cde3", `ASHP, breakthrough with fossil backup` = "#2c6b2a",
+  `ASHP, ESTAR` = "#8d0c0d", `ASHP, ESTAR with fossil backup` = "#e41a1c",
+  `ASHP, minimum efficiency` = "#fbb4ae", `ASHP, reference` = "#be9829",
+  `HP, best` = "#1e4c71", `HP, best with fossil backup` = "#377eb8",
+  `HP, breakthrough` = "#b3cde3", `HP, breakthrough with fossil backup` = "#2c6b2a",
+  `HP, ESTAR` = "#8d0c0d", `HP, ESTAR with fossil backup` = "#e41a1c",
+  `HP, minimum efficiency` = "#fbb4ae", `HP, reference` = "#be9829",
+  `Boiler, best HP` = "#be5d00", `Boiler, best HP with fossil backup` = "#ff7f00",
+  `Boiler, breakthrough HP with fossil backup` = "#fed9a6",
+  `HP boiler, best` = "#be5d00", `HP boiler, best with fossil backup` = "#ff7f00",
+  `Boiler, electric` = "#ffce3b", ER = "#fef488",
+  GSHP = "#5c2d63", `GSHP, ESTAR` = "#984ea3", NGHP = "#4daf4a",
+  `Heating, codes and BPS` = "#decbe4",
+  `Water heater, HP, best` = "#1e4c71", `Water heater, HP, breakthrough` = "#b3cde3",
+  `Water heater, HP, ESTAR` = "#8d0c0d", `Water heater, HP, minimum efficiency` = "#fbb4ae",
+  `Water heater` = "#be9829", `Water heater, resistance` = "#fef488",
+  `Water heater, codes and BPS` = "#decbe4", `Water heater, fossil` = "#5d5d5d",
+  `Water heater, gap` = "gray80"
+)
+# every other technology in measure_map.tsv gets a spare color, in alphabetical order
+all_desc <- sort(unique(na.omit(c(mm$original_desc_simple, mm$measure_desc_simple))))
+other_desc <- setdiff(all_desc, names(tech_fixed))
+spare_colors <- setdiff(all_colors, tech_fixed)
+tech_colors <- c(tech_fixed, setNames(rep_len(spare_colors, length(other_desc)), other_desc))
+
+# technology x fuel combinations used in the fossil technology plots
+fossil_fuels <- c("Biomass", "Distillate/Other", "Natural Gas", "Other fossil", "Propane")
+tech_fuel_keys <- sort(as.vector(outer(all_desc, fossil_fuels, paste)))
+tech_fuel_colors <- setNames(rep_len(all_colors, length(tech_fuel_keys)), tech_fuel_keys)
 
 h_1<-3.4 #height for one row
 h_2<-6 #height for two rows
@@ -162,7 +194,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
     scale_y_continuous("TWh", labels = comma_format(),
                        expand = expansion(add=0, mult=c(0,.05))) +
     scale_x_continuous(name = "", expand=c(0,0), breaks = seq(2030,2050,by=10)) +
-    scale_fill_manual(name = "", labels = eu_lab, values = colors_vec) +
+    scale_fill_manual(name = "", labels = eu_lab, values = eu_colors) +
     theme(strip.background = element_blank(),
           strip.text.y = element_text(angle=-90, size=10),
           strip.text.x = element_text(size=10))
@@ -182,7 +214,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
     scale_y_continuous("TWh", labels = comma_format(),
                        expand = expansion(add=0, mult=c(0,.05))) +
     scale_x_continuous(name = "", expand=c(0,0), breaks = seq(2030,2050,by=10)) +
-    scale_fill_manual(name = "", labels = eu_lab, values = colors_vec) +
+    scale_fill_manual(name = "", labels = eu_lab, values = fuel_colors) +
     theme(strip.background = element_blank(),
           strip.text.y = element_text(angle=-90, size=10),
           strip.text.x = element_text(size=10))
@@ -219,7 +251,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
                          labels = comma_format(),
                          expand = expansion(add=0, mult=c(0,.05))) +
       scale_x_continuous(name="", expand=c(0,0), breaks=seq(2030,2050,by=10)) +
-      scale_fill_manual(values = colors_vec, name = "") +
+      scale_fill_manual(values = tech_colors, name = "") +
       theme(strip.background = element_blank(),
             strip.text.y = element_text(angle=-90, size=10),
             strip.text.x = element_text(size=10))
@@ -241,7 +273,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
                          labels = comma_format(),
                          expand = expansion(add=0, mult=c(0,.05))) +
       scale_x_continuous(name="", expand=c(0,0), breaks=seq(2030,2050,by=10)) +
-      scale_fill_manual(values = colors_vec, name = "") +
+      scale_fill_manual(values = tech_colors, name = "") +
       theme(strip.background = element_blank(),
             strip.text.y = element_text(angle=-90, size=10),
             strip.text.x = element_text(size=10))
@@ -265,7 +297,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
                          expand = expansion(add=0, mult=c(0,.05))) +
       scale_x_continuous(name="", expand=c(0,0), breaks=seq(2030,2050,by=10)) +
       guides(fill = guide_legend(nrow = 12)) +
-      scale_fill_manual(values = colors_vec, name = "") +
+      scale_fill_manual(values = tech_colors, name = "") +
       theme(strip.background = element_blank(),
             strip.text.y = element_text(angle=-90, size=10),
             strip.text.x = element_text(size=10))
@@ -293,7 +325,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
         scale_y_continuous("TWh",
                            expand = expansion(add=0, mult=c(0,.05))) +
         scale_x_continuous(name="", expand=c(0,0), breaks=seq(2030,2050,by=10)) +
-        scale_fill_manual(values = colors_vec, name = "") +
+        scale_fill_manual(values = tech_colors, name = "") +
         theme(strip.background = element_blank(),
               strip.text.y = element_text(angle=-90, size=10),
               strip.text.x = element_text(size=10))
@@ -328,7 +360,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
     scale_y_continuous("TWh", labels = comma_format(),
                        expand = expansion(add=0, mult=c(0,.05))) +
     scale_x_continuous(name = "", expand=c(0,0), breaks = seq(2030,2050,by=10)) +
-    scale_fill_manual(name = "", labels = eu_lab, values = colors_vec) +
+    scale_fill_manual(name = "", labels = eu_lab, values = eu_colors) +
     theme(strip.background = element_blank(),
           strip.text.y = element_text(angle=-90, size=10),
           strip.text.x = element_text(size=10))
@@ -347,7 +379,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
     scale_y_continuous("TWh", labels = comma_format(),
                        expand = expansion(add=0, mult=c(0,.05))) +
     scale_x_continuous(name = "", expand=c(0,0), breaks = seq(2030,2050,by=10)) +
-    scale_fill_manual(name = "", labels = eu_lab, values = colors_vec) +
+    scale_fill_manual(name = "", labels = eu_lab, values = fuel_colors) +
     theme(strip.background = element_blank(),
           strip.text.y = element_text(angle=-90, size=10),
           strip.text.x = element_text(size=10))
@@ -367,7 +399,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
     scale_y_continuous("TWh", labels = comma_format(),
                        expand = expansion(add=0, mult=c(0,.05))) +
     scale_x_continuous(name = "", expand=c(0,0), breaks = seq(2030,2050,by=10)) +
-    scale_fill_manual(name = "", labels = eu_lab, values = colors_vec) +
+    scale_fill_manual(name = "", labels = eu_lab, values = fuel_colors) +
     theme(strip.background = element_blank(),
           strip.text.y = element_text(angle=-90, size=10),
           strip.text.x = element_text(size=10))
@@ -403,7 +435,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
                          labels = comma_format(),
                          expand = expansion(add=0, mult=c(0,.05))) +
       scale_x_continuous(name="", expand=c(0,0), breaks=seq(2030,2050,by=10)) +
-      scale_fill_manual(values = colors_vec, name = "") +
+      scale_fill_manual(values = tech_fuel_colors, name = "") +
       theme(strip.background = element_blank(),
             strip.text.y = element_text(angle=-90, size=10),
             strip.text.x = element_text(size=10))
@@ -425,7 +457,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
                          labels = comma_format(),
                          expand = expansion(add=0, mult=c(0,.05))) +
       scale_x_continuous(name="", expand=c(0,0), breaks=seq(2030,2050,by=10)) +
-      scale_fill_manual(values = colors_vec, name = "") +
+      scale_fill_manual(values = fuel_colors, name = "") +
       theme(strip.background = element_blank(),
             strip.text.y = element_text(angle=-90, size=10),
             strip.text.x = element_text(size=10))
@@ -449,7 +481,7 @@ setall_codes <- c("aeo","ref","fossil","first_cost","agg_neutral","agg_elec","ag
                          expand = expansion(add=0, mult=c(0,.05))) +
       scale_x_continuous(name="", expand=c(0,0), breaks=seq(2030,2050,by=10)) +
       guides(fill = guide_legend(nrow = 12)) +
-      scale_fill_manual(values = colors_vec, name = "") +
+      scale_fill_manual(values = tech_fuel_colors, name = "") +
       theme(strip.background = element_blank(),
             strip.text.y = element_text(angle=-90, size=10),
             strip.text.x = element_text(size=10))
@@ -463,10 +495,10 @@ wide_S1 <- .make_factor(wide, set1_codes)
 wide_S2 <- .make_factor(wide, set2_codes)
 wide_all <- .make_factor(wide, setall_codes)
 
-.make_split_plots_for(wide_S1, "_S1", mm_long, states, to, sec, eu, colors)
-.make_split_plots_for(wide_S2, "_S2", mm_long, states, to, sec, eu, colors)
-.make_split_plots_for(wide_all, "", mm_long, states, to, sec, eu, colors)
-.make_split_plots_fossil(wide_all, "", mm_long, states, to, sec, eu, colors)
+.make_split_plots_for(wide_S1, "_S1", mm_long, states, to_wrap, sec, eu, colors)
+.make_split_plots_for(wide_S2, "_S2", mm_long, states, to_wrap, sec, eu, colors)
+.make_split_plots_for(wide_all, "", mm_long, states, to_wrap, sec, eu, colors)
+.make_split_plots_fossil(wide_all, "", mm_long, states, to_wrap, sec, eu, colors)
 
 # restore previous working directory, otherwise will mess up python script calls
 setwd("../")

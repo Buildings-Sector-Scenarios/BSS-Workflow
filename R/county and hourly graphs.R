@@ -65,31 +65,8 @@ geo_counties<-read_csv("../map_meas/emm_county_map.csv") %>% filter(subregion!="
 
 # for labeling ---------------------------------------------------------------
 
-# Scout scenarios -- every value of "turnover" should be here
-# this is the order they'll be shown in the plots
-to<-c(baseline="baseline",
-      aeo="AEO 2026",
-      ref="Reference",
-      fossil="Fossil Favorable",
-      stated_policies="Stated Policies",
-      mid="Mid",
-      high="High",
-      state="State and Local Action",
-      accel="Accelerated Innovation",
-      breakthrough="Breakthrough",
-      brk="Breakthrough",
-      ineff="Inefficient",
-      dual_switch="Dual Switch",
-      high_switch="High Switch",
-      min_switch="Min Switch",
-      # v2 scenarios (labels are placeholders -- confirm publication names)
-      first_cost="First Cost",
-      agg="Aggressive",
-      agg_elec="Aggressive Electric",
-      agg_elec_dual="Aggressive Electric, Dual Fuel",
-      agg_elec_hdc="Aggressive Electric, High Data Center",
-      agg_neutral="Aggressive Fuel-Neutral"
-)
+# scenario labels (to, to_wrap) are shared with annual_graphs.R
+source("scenario_labels.R")
 # sector
 s_label<-c(com="Commercial",res="Residential",all="All Buildings")
 # end uses
@@ -326,9 +303,9 @@ p100<-county_map %>% ggplot()+
         legend.position="bottom",legend.key.width = unit(1,"in"),
         panel.spacing = unit(0, "in"),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=10),strip.text.x = element_text(size=10))+
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   ggtitle("Share of Top 100 Hours in the Winter")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share.jpg"), p100, base_height = 6,bg="white")
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share.jpg"), p100, base_height = 6, base_width = 1.6*length(scen_filtered),bg="white")
 
 p100_hist<-county_share_winter %>%
   filter(turnover %in% scen_filtered) %>%
@@ -337,13 +314,13 @@ p100_hist<-county_share_winter %>%
   ggplot(aes(x=percent_binned,y=after_stat(count/3107),fill=fill_color))+
   geom_bar()+
   scale_fill_identity() +
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   scale_x_continuous(labels=percent_format())+
   scale_y_continuous(n.breaks=4,expand=expansion(add=0,mult=c(0,.05)),labels=percent_format())+
   theme(panel.grid.minor.y = element_blank(),axis.title = element_blank(),plot.margin=margin(b = 0),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=10),strip.text.x = element_text(size=10))+
   ggtitle("Share of Top 100 Hours in the Winter")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share_hist.jpg"), p100_hist, base_height = 6,bg="white")
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share_hist.jpg"), p100_hist, base_height = 6, base_width = 1.6*length(scen_filtered),bg="white")
 
 
 
@@ -374,9 +351,9 @@ ratio_map<-county_map %>% ggplot()+
         legend.position="bottom",legend.key.width = unit(1,"in"),
         panel.spacing = unit(0, "in"),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=10),strip.text.x = element_text(size=10))+
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   ggtitle("Ratio of Winter Peak to Summer Peak")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio.jpg"),ratio_map,base_height = 6,bg="white")
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio.jpg"),ratio_map,base_height = 6, base_width = 1.6*length(scen_filtered),bg="white")
 
 
 ratio_hist<-peak_ratio %>% 
@@ -387,14 +364,14 @@ ratio_hist<-peak_ratio %>%
   geom_vline(xintercept=0,color="gray50")+
   geom_bar(stat="count")+
   scale_fill_identity() +
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   scale_x_continuous(labels= function(x) round(10^x, 2))+
   coord_cartesian(xlim=c(log10(.25),log10(4)))+
   scale_y_continuous(n.breaks=4,expand=expansion(add=0,mult=c(0,.05)),labels=percent_format())+
   theme(panel.grid.minor.y = element_blank(),axis.title = element_blank(),plot.margin=margin(b = 0),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=12),strip.text.x = element_text(size=12))+
   ggtitle("Ratio of Winter Peak to Summer Peak")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio_hist.jpg"),ratio_hist,base_height = 6,bg="white",base_asp = 2)
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio_hist.jpg"),ratio_hist,base_height = 6, base_width = 1.6*length(scen_filtered),bg="white",base_asp = 2)
 
 
 # example counties - peak day line plots --------------------------------------------------------
