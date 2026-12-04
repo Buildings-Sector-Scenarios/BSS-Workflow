@@ -40,23 +40,36 @@ pd.set_option("display.max_columns", None)
 # Configuration
 # ----------------------------
 
+def _load_dotenv(path: str = ".env"):
+    """Load KEY=VALUE lines from a local, git-ignored .env file into os.environ.
+
+    Variables that are already set in the environment take precedence, so
+    `export BSS_BUCKET=...` or `conda env config vars set BSS_BUCKET=...` override .env.
+    """
+    if not os.path.exists(path):
+        return
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            if key.startswith("export "):
+                key = key[len("export "):].strip()
+            os.environ.setdefault(key, val.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+
 class Config:
-    # Files/dirs
-    JSON_PATH = "json/input.json"
-    SQL_DIR = "sql"
-    MAP_EU_DIR = "map_eu"
-    MAP_MEAS_DIR = "map_meas"
-    ENVELOPE_MAP_PATH = os.path.join(MAP_MEAS_DIR, "envelope_map.tsv")
-    MEAS_MAP_PATH = os.path.join(MAP_MEAS_DIR, "measure_map.tsv")
-    CALIB_MULT_PATH = os.path.join(MAP_MEAS_DIR, "calibration_multipliers.tsv")
-    SCOUT_OUT_TSV = "scout/scout_tsv"
-    SCOUT_IN_JSON = "scout/scout_json"
-    OUTPUT_DIR = "agg_results"
+    # input/output file locations are set at the end of this class
 
     # data version identifiers
-    SCOUT_RUN_DATE = "2026-07-29"       # identifier for the Scout result vintage
+    SCOUT_RUN_DATE = "2026-11-16"       # identifier for the Scout result vintage
     VERSION_ID = "20260722"
-    DISAG_ID = "20260729"               # identifier for disaggregated energy data
+    DISAG_ID = "20261123"               # identifier for disaggregated energy data (v1.1: 20260729)
     WEATHER = "amy"
 
     # Max number of Athena queries to run concurrently (bounded by the account's
@@ -65,12 +78,15 @@ class Config:
     # use 15 for gen_county, combine_county to speed up the queries
     ATHENA_MAX_WORKERS = 3
 
-    # S3 locations
-    DATABASE_NAME = "euss_oedi"         # S3 database in which all tables are located
-    BUCKET_NAME = "margaretbucket"      # bucket in DATABASE_NAME where intermediate and long results will be stored
+    # S3 locations -- set per person who runs the workflow, via environment variables or a
+    # git-ignored .env file (copy .env.example to .env). The defaults below are only fallbacks.
+    # Which database/bucket each data version was built in is recorded in
+    # s3://{BUCKET_NAME}/{DISAG_ID}/run_manifest.json (see write_run_manifest) and RUNS.md.
+    DATABASE_NAME = os.environ.get("BSS_DATABASE", "euss_oedi")         # Athena database in which all tables are located
+    BUCKET_NAME = os.environ.get("BSS_BUCKET", "margaretbucket")        # bucket where intermediate and long results will be stored
     EXTERNAL_S3_DIR = "datasets"        # folder in BUCKET_NAME where the files in MAP_EU_DIR, MAP_MEAS_DIR, CALIB_MULT_PATH will be uploaded
-    DEST_BUCKET = "bss-workflow"        # bucket in DATABASE_NAME where publication ready results (e.g. wide tables) will be stored
-    PUBLISH_VERSION = "v5"              # top-level folder in DEST_BUCKET for this data release; bump (e.g. "v5") for a new shared release
+    DEST_BUCKET = os.environ.get("BSS_DEST_BUCKET", "bss-workflow")     # bucket where publication ready results (e.g. wide tables) will be stored
+    PUBLISH_VERSION = "v6"              # top-level folder in DEST_BUCKET for this data release; bump for a new shared release (see RUNS.md)
 
     # names of tables that contain disaggregation multipliers
     MULTIPLIERS_TABLES = [
@@ -94,17 +110,23 @@ class Config:
     # Scenarios to process
     # TURNOVERS = ["breakthrough", "ineff", "mid", "high", "stated"]
     # TURNOVERS = ['brk','aeo25_20to50_bytech_indiv','aeo25_20to50_bytech_gap_indiv']
-    # this is used in bss paper
-    TURNOVERS = ["aeo", "ref", "brk", "accel", "fossil", "state","dual_switch", "high_switch", "min_switch"]
+    # this is used in bss paper (v1, Scout batch/bss-v1)
+    # TURNOVERS = ["aeo", "ref", "brk", "accel", "fossil", "state","dual_switch", "high_switch", "min_switch"]
+    # v2 (Scout batch/bss-v2, run 2026-11-16); aeo_cal is used only for calibration (see opts.calibrate)
+    TURNOVERS = ["aeo", "ref", "fossil", "first_cost", "agg", "agg_elec", "agg_elec_dual", "agg_elec_hdc", "agg_neutral"]
+    CALIB_TURNOVER = "aeo_cal"  # Scout run with historical years (2020-2024) for calibration
     # TURNOVERS = ["aeo_010926"]
     # TURNOVERS = ['brk_010926']
     # TURNOVERS = ['brk_010926','aeo_010926']
 
     # scenarios that do NOT have envelope measures
-    no_env_meas = [ 
+    # NOTE: compared against f"{turnover}.json" in _gen_scoutdata_for_turnover, so bare
+    # names here never match and every scenario takes the envelope path (which also
+    # handles scenarios without packages)
+    no_env_meas = [
         "aeo",
+        "aeo_cal",
         "test",
-        "fossil",
         "aeo25_20to50_byeu_indiv",
         "aeo25_20to50_bytech_gap_indiv",
         "aeo25_20to50_bytech_indiv",
@@ -147,7 +169,8 @@ class Config:
     CALIB_MULT_PATH = os.path.join(MAP_MEAS_DIR, "calibration_multipliers.tsv")
     EIA_GROSS_PATH = "map_meas/eia_gross_consumption_by_state_sector_year_month.csv"    # file with monthly EIA electricity and gas consumption
     SCOUT_OUT_TSV = "scout/scout_tsv"         # location where transformed Scout files will be saved as TSV
-    SCOUT_IN_JSON = "scout/scout_json"     # location of raw JSON files from Scout
+    SCOUT_IN_JSON = "scout/scout_json_111626"     # location of raw JSON files from Scout (v1.1: scout/scout_json)
+    OUTPUT_DIR = "agg_results"                # local folder for aggregated results
 
     # Measures whose gap-model portion (see GAP SPLIT in _calc_annual_common) should be
     # kept out of the shared "Gap" bucket and routed to their own measure_map.tsv entry
@@ -1590,7 +1613,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
             delete_folder_from_s3(s3_client, cfg.BUCKET_NAME,
                 f"{cfg.VERSION_ID}/wide/scout_annual_state_baseline/")
         template = read_sql_file(f"{sql_dir}/long_to_wide_ann_baseline.sql", cfg)
-        q = template.format(dest_bucket=cfg.BUCKET_NAME, version=cfg.VERSION_ID, disag_id=cfg.DISAG_ID)
+        q = template.format(dest_bucket=cfg.BUCKET_NAME, version=cfg.VERSION_ID, disag_id=cfg.DISAG_ID, years=", ".join(cfg.YEARS))
         execute_athena_query(athena_client, q, cfg, is_create=False, wait=True)
 
     # scenarios
@@ -1743,7 +1766,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 
         SELECT *
         FROM wide
-        WHERE "year" IN (2026,2030,2035,2040,2045,2050)
+        WHERE "year" IN ({', '.join(cfg.YEARS)})
         ;
     """
     scout_parts = []
@@ -2535,8 +2558,65 @@ def test_county(s3_client, athena_client, cfg: Config):
 # CLI & main entry
 # ----------------------------
 
+def _git_info():
+    """Return (commit, dirty) for the repo, or (None, None) if git is unavailable."""
+    import subprocess
+    try:
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                                text=True, check=True).stdout.strip()
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
+                                    capture_output=True, text=True, check=True).stdout.strip())
+        return commit, dirty
+    except Exception:
+        return None, None
+
+
+def write_run_manifest(s3_client, cfg: Config, steps):
+    """Append a record of this run to s3://{BUCKET_NAME}/{DISAG_ID}/run_manifest.json.
+
+    The manifest records which database/bucket, inputs, scenarios, and code version
+    produced the tables for a DISAG_ID, so that information doesn't depend on what is
+    currently set in Config. Failures here only print a warning and never stop a run.
+    """
+    key = f"{cfg.DISAG_ID}/run_manifest.json"
+    try:
+        try:
+            obj = s3_client.get_object(Bucket=cfg.BUCKET_NAME, Key=key)
+            manifest = json.loads(obj["Body"].read())
+        except s3_client.exceptions.NoSuchKey:
+            manifest = {"disag_id": cfg.DISAG_ID, "runs": []}
+
+        commit, dirty = _git_info()
+        manifest["runs"].append({
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "steps": steps,
+            "database": cfg.DATABASE_NAME,
+            "bucket": cfg.BUCKET_NAME,
+            "dest_bucket": cfg.DEST_BUCKET,
+            "publish_version": cfg.PUBLISH_VERSION,
+            "version_id": cfg.VERSION_ID,
+            "disag_id": cfg.DISAG_ID,
+            "scout_in_json": cfg.SCOUT_IN_JSON,
+            "scout_run_date": cfg.SCOUT_RUN_DATE,
+            "turnovers": cfg.TURNOVERS,
+            "calib_turnover": cfg.CALIB_TURNOVER,
+            "years": cfg.YEARS,
+            "n_states": len(cfg.US_STATES),
+            "weather": cfg.WEATHER,
+            "git_commit": commit,
+            "git_dirty": dirty,
+        })
+        s3_client.put_object(Bucket=cfg.BUCKET_NAME, Key=key,
+                             Body=json.dumps(manifest, indent=2).encode("utf-8"),
+                             ContentType="application/json")
+        print(f"Run recorded in s3://{cfg.BUCKET_NAME}/{key}")
+    except Exception as exc:
+        print(f"WARNING: could not write run manifest s3://{cfg.BUCKET_NAME}/{key}: {exc}")
+
+
 def main(opts):
     cfg = Config()
+    print(f"Athena database: {cfg.DATABASE_NAME} | bucket: {cfg.BUCKET_NAME} | DISAG_ID: {cfg.DISAG_ID}")
     if opts.max_workers:
         cfg.ATHENA_MAX_WORKERS = opts.max_workers
 
@@ -2555,7 +2635,7 @@ def main(opts):
     if opts.gen_scoutdata:
         s3, athena = get_boto3_clients()
         gen_scoutdata(s3, athena, cfg)
-        # run_r_script("annual_graphs.R")
+        run_r_script("annual_graphs.R")
 
     # disaggregate to county hourly; one table per sector, year, scenario combination
     if opts.gen_county:
@@ -2578,8 +2658,9 @@ def main(opts):
         s3, athena = get_boto3_clients()
         TURNOVERS_backup = cfg.TURNOVERS
         YEARS_backup = cfg.YEARS
-        cfg.TURNOVERS = ["aeo"]
-        
+        # v2 aeo.json only reports 2026-2050 (even years); aeo_cal.json has 2020-2050
+        cfg.TURNOVERS = [cfg.CALIB_TURNOVER]
+
         # Calibration multipliers are calculated from 2020-2024 subset
         cfg.YEARS = [str(i) for i in range(2020, 2025)]
         
@@ -2655,6 +2736,15 @@ def main(opts):
     if opts.gen_state_monthly_cal:
         s3, athena = get_boto3_clients()
         generate_state_monthly_for_cal(s3, athena, cfg)
+
+    # record which steps ran with which settings (skipped for the local-only --create_json)
+    steps = [name for name, val in vars(opts).items()
+             if val is True and name not in ("force", "create_json")]
+    if steps:
+        if opts.force:
+            steps.append("force")
+        s3, _ = get_boto3_clients()
+        write_run_manifest(s3, cfg, steps)
 
 
 if __name__ == "__main__":

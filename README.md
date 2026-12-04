@@ -348,7 +348,7 @@ Once you have Scout results, create the following folder structure
     ├── scout_json/
     └── scout_tsv_df/
   ```
-Copy the `results/<scenario_name>/ecm_results.json` file into `scout/scout_json/<scenario_name>.json`. This folder is `JSON_PATH` in the [configuration parameters](#configuration-parameters).
+Copy the `results/<scenario_name>/ecm_results.json` file into `scout/scout_json/<scenario_name>.json`. This folder is `SCOUT_IN_JSON` in the [configuration parameters](#configuration-parameters). Keeping each Scout vintage in its own folder (e.g. `scout/scout_json_111626` for the 2026-11-16 run) and pointing `SCOUT_IN_JSON` at it makes it easy to switch between vintages.
 
 Run `python bss_workflow.py --gen_scoutdata` to parse the Scout JSON, save a flattened TSV version to `scout/scout_tsv_df`, and register an AWS table.
 
@@ -452,6 +452,20 @@ To disaggregate the results from a Scout run, every measure that is used must be
 
 The `Config` class of `bss_workflow.py` centralizes all constants and runtime switches that control how to generate the county annual and hourly datasets — file paths, S3 settings, versioning, scenarios, and analysis. This ensures reproducibility and makes it easy to adapt runs without editing multiple functions. Note that it does not affect the `R` scripts that create the visualizations and calculate calibration multipliers.
 
+### Personal AWS Settings
+
+Each person who runs the workflow uses their own Athena database and S3 bucket. Create the database in Athena first. Then copy `.env.example` to `.env` and set:
+
+```
+BSS_DATABASE=your_athena_database
+BSS_BUCKET=your-s3-bucket
+BSS_DEST_BUCKET=bss-workflow
+```
+
+`.env` is git-ignored, so these settings stay out of the repository and don't need to be stashed between runs. Variables already set in your shell, or with `conda env config vars set BSS_DATABASE=...`, take precedence over `.env`. The workflow prints the database, bucket, and `DISAG_ID` it is using at the start of each run.
+
+Each run appends a record to `s3://{BSS_BUCKET}/{DISAG_ID}/run_manifest.json`. The record lists the steps that ran, the database and buckets, the Scout inputs, the scenarios, the years, and the git commit. `RUNS.md` gives a one-line summary of each published data version.
+
 ### Configuration Parameters
 
 | Parameter | Purpose in Workflow | Used By / Consumed In |
@@ -467,15 +481,16 @@ The `Config` class of `bss_workflow.py` centralizes all constants and runtime sw
 | `SCOUT_IN_JSON` | Directory for raw Scout JSON files. | Input to `scout_to_df`. |
 | `OUTPUT_DIR` | Aggregated results directory. | Downstream combination and QA. |
 | `EXTERNAL_S3_DIR` | S3 prefix for staging external tables. | `s3_create_table_from_tsv`, disaggregation multipliers. |
-| `DATABASE_NAME` | Athena database name. | All Athena queries. |
-| `DEST_BUCKET` | S3 bucket for bulk workflow outputs. | County results, disaggregation multipliers. |
-| `BUCKET_NAME` | Primary S3 bucket for configs and diagnostic CSVs. | Athena query outputs, staging. |
+| `DATABASE_NAME` | Athena database name. Set with `BSS_DATABASE` (see [Personal AWS Settings](#personal-aws-settings)). | All Athena queries. |
+| `DEST_BUCKET` | S3 bucket for publication-ready outputs. Set with `BSS_DEST_BUCKET`. | Wide tables, published parquet. |
+| `BUCKET_NAME` | Primary S3 bucket for intermediate and long results, configs, and the run manifest. Set with `BSS_BUCKET`. | Athena query outputs, staging. |
 | `SCOUT_RUN_DATE` | Tag of the Scout run date (YYYY-MM-DD). | Stamped in outputs as `scout_run`. |
 | `MULT_VERSION_ID` | Version identifier for disaggregation multipliers (e.g., 20250911). | S3 prefixes, table names. |
 | `DISAG_ID` | Version identifier for county annual and hourly results. | S3 prefixes, table names. |
 | `MULTIPLIERS_TABLES` | List of Athena table names for the calculated disaggregation multipliers. | County/hourly disaggregation. |
 | `BLDSTOCK_TABLES` | List of Athena table names for the BuildStock SDR. | Calculation of disaggregation multipliers. |
 | `TURNOVERS` | List of adoption scenarios. | Looped in `gen_scoutdata`, `gen_countydata`. |
+| `CALIB_TURNOVER` | Scenario with historical years (2020-2024) used to calculate calibration multipliers (e.g. `aeo_cal`). | `--calibrate` only. |
 | `YEARS` | Analysis years to disaggregate. | Looped in county/hourly disaggregation. |
 | `BASE_YEAR` | Base year for calculating percent differences. | Hourly visualizations. |
 | `US_STATES` | List of two-letter U.S. state abbreviations to disaggregate. | SQL templates with `{state}` placeholders. |
@@ -530,6 +545,8 @@ The Scout results can be disaggregated with a single command: `python bss_workfl
 Before running, check that
 - `MULTIPLIERS_TABLES` in the `Config` class contains the correct table names.
 - `TURNOVERS` in the `Config` class contains only the scenarios you want to run. The scenario keyword is the name of its JSON file. For example, data for the scenario "aeo" will be found in `aeo.json`.
+- `SCOUT_IN_JSON` points to the folder with the Scout JSONs and `SCOUT_RUN_DATE` matches that Scout run.
+- `DISAG_ID` is set to a new value when disaggregating a new Scout vintage, so the county tables from earlier runs are not overwritten. Note that the state-level Scout tables (`scout_annual_state_{turnover}`) and the wide Scout tables (`wide_scout_annual_state`, `wide_scout_annual_state_baseline`) are not versioned and will be replaced.
 - `US_STATES` and `YEARS` contain the states and years to disaggregate.
 - `CALIB_MULT_PATH` in the `Config` class to points to the appropriate [calibration multipliers](#calculating-calibration-multipliers-optional). The disaggregation reports calibrated and uncalibrated results, so if you want uncalibrated results or are performing the disaggregation to calculate new calibration multipliers, use the version that is present on the repo.
 - Any scenarios that do not have envelope measures are listed under "Scout scenario does NOT have envelope measures" in `gen_scoutdata`.
@@ -552,15 +569,17 @@ The electricity consumption reported in the “Sales and revenue” spreadsheets
 
 where C is gross consumption, S is sales to ultimate customers, PVgen is small-scale monthly PV generation, and PVnet is net-metering PV energy sold back to the grid.
 
-Gross consumption by month, state, and sector for 2018-2024 is located in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`.
+Gross consumption by month, state, and sector for 2020-2024 is located in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`.
 
 ### Workflow Data
 
 In addition to the EIA data, the calibration requires data from historical years that has been disaggregated by the BSS workflow. To do this,
 
-1. Run Scout using historical years (2020-2024 for AEO 2025). This can be a simple scenario to keep computation and file sizes down.
-2. Disaggregate the Scout results to county hourly.
-3. Run `--calibrate` to calculate the calibration multipliers.
+1. Run Scout with a baseline scenario that reports historical years (2020-2024). This can be a simple scenario to keep computation and file sizes down. For the AEO 2026 runs this is `aeo_cal.json`, which reports 2020-2050. The regular `aeo.json` starts in 2026.
+2. Set `CALIB_TURNOVER` in the `Config` class to the name of that scenario's JSON file.
+3. Run `--calibrate`. It processes the `CALIB_TURNOVER` scenario for 2020-2024 (`--gen_scoutdata`, `--gen_county`, `--combine_county`), compares the result with the EIA data, and writes `map_meas/calibration_multipliers.tsv`. It ignores `TURNOVERS` and `YEARS`.
+
+Recalculate the calibration multipliers whenever the Scout baseline changes, for example a new AEO, or new baseline measures such as `(C) Ref. Case Data Centers`. Multipliers from an earlier vintage partly correct for load that the new baseline now models explicitly.
 
 ## Visualization
 
@@ -636,8 +655,8 @@ The command line arguments for `bss_workflow.py` specify which parts of the work
   - Use with `--gen_county`, `--gen_county_annual`, `--gen_county_hourly`, `--combine_county`, or `--gen_countyall` when you need to regenerate tables that were already built — for example after fixing a mapping issue or re-running with updated Scout data.
 
 - `--calibrate`
-  - Calculate new calibration multipliers for electricity and natural gas. Requires `YEARS` to have years with data in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`.
-  - Run after `--gen_county` if there have been significant changes to disaggregation multipliers or the measure or envelope maps.
+  - Calculate new calibration multipliers for electricity and natural gas. Disaggregates the `CALIB_TURNOVER` scenario for 2020-2024, the years with data in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`, and overrides `TURNOVERS` and `YEARS` for this step only.
+  - Run before `--gen_countyall` (or `--combine_county`) when the Scout baseline changes, or after significant changes to disaggregation multipliers or the measure or envelope maps, so the new multipliers get applied.
 
 - `--combine_county`
   - Consolidates the tables for the year and sector combinations created by `--gen_county` into two tables per scenario: one with annual county-level results and one with hourly county-level results. See [Tables 1 and 2](#output-schema) for the variables present in each.
