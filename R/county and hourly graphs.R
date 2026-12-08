@@ -76,8 +76,11 @@ eu<-c(`Computers and Electronics`="Computers and Electronics",Cooking="Cooking",
 #fill colors for end use annual graphs
 colors<-c("#e41a1c","#fbb4ae","#377eb8","#b3cde3","#4daf4a","#ccebc5","#984ea3","#decbe4","#ff7f00","#fed9a6","#ffee33","#ffffcc","#a65628","#e5d8bd","#f781bf","#fddaec","#999999","#f2f2f2")
 #for % change in energy and peak
-color_interp <- gradient_n_pal(colours = c("#2A7062","#80cdc1", "#f5f5f5", "#dfc27d", "#bf812d", "#8c510a","#583A17", "black"), 
+color_interp_raw <- gradient_n_pal(colours = c("#2A7062","#80cdc1", "#f5f5f5", "#dfc27d", "#bf812d", "#8c510a","#583A17", "black"),
                                values = c(-1, -.25, 0, .25, .5, 1,3,20), space = "Lab")
+# clamp to the palette range so values beyond +2000% get the darkest color
+# instead of NA (which draws as white, i.e. looks like missing data)
+color_interp <- function(x) color_interp_raw(squish(x, range = c(-1, 20)))
 
 #for top hrs and winter/summer ratio 
 diverg<-c("#9e3d22","#e36621","#fcad52","#ffffff","#95c5e1","#5b8fbc","#2b5c8a")
