@@ -10,7 +10,7 @@ import pandas as pd
 from io import StringIO
 from os import getcwd
 from argparse import ArgumentParser
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
 # Optional R support (platform-specific setup)
 import platform
@@ -118,6 +118,13 @@ class Config:
     # TURNOVERS = ["aeo_010926"]
     # TURNOVERS = ['brk_010926']
     # TURNOVERS = ['brk_010926','aeo_010926']
+
+    # Every scenario carries its own copy of the baseline. Published baseline results and R graphs
+    # use the copy in BASELINE_TURNOVER, so to save time only the scenarios in
+    # HOURLY_BASELINE_TURNOVERS get hourly baseline rows (annual tables keep all of them).
+    # Set HOURLY_BASELINE_TURNOVERS = None to keep hourly baseline rows for every scenario.
+    BASELINE_TURNOVER = "aeo"
+    HOURLY_BASELINE_TURNOVERS = [BASELINE_TURNOVER, CALIB_TURNOVER]
 
     # scenarios that do NOT have envelope measures
     # NOTE: compared against f"{turnover}.json" in _gen_scoutdata_for_turnover, so bare
@@ -860,6 +867,11 @@ def s3_insert_to_table_from_tsv(s3_client, athena_client, local_path: str, dest_
     execute_athena_query(athena_client, sql, cfg, is_create=True, wait=True)
 
 
+def keeps_hourly_baseline(cfg: Config, turnover: str) -> bool:
+    """True if this scenario's hourly tables should include baseline rows."""
+    return cfg.HOURLY_BASELINE_TURNOVERS is None or turnover in cfg.HOURLY_BASELINE_TURNOVERS
+
+
 def build_queries_for_sql_file(cfg: Config, sql_file: str, sectorid: str, yearid: str, turnover: str):
     """
     Render sql_file into one or more (label, sql) tuples, expanding {state}/{enduse}
@@ -880,7 +892,9 @@ def build_queries_for_sql_file(cfg: Config, sql_file: str, sectorid: str, yearid
         sectorlong=sectorlong,
         disag_id=cfg.DISAG_ID,
         baseyear=cfg.BASE_YEAR,
-    
+        # used in hourly_county.sql
+        baseline_filter="" if keeps_hourly_baseline(cfg, turnover) else "AND turnover != 'baseline'",
+
         mult_com_annual=cfg.MULTIPLIERS_TABLES[0],
         mult_res_annual=cfg.MULTIPLIERS_TABLES[1],
         mult_com_hourly=cfg.MULTIPLIERS_TABLES[2],
@@ -1162,6 +1176,16 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             {values_clause}
         ) AS t("in.county", example_type)
     ),
+    -- scenario rows from this scenario's table; baseline rows from the baseline scenario's table
+    hourly_rows AS (
+        SELECT "in.county", turnover, year, fuel, timestamp_hour, county_hourly_cal_kwh
+        FROM long_county_hourly_{turnover}_{disag_id}
+        WHERE turnover != 'baseline'
+        UNION ALL
+        SELECT "in.county", turnover, year, fuel, timestamp_hour, county_hourly_cal_kwh
+        FROM long_county_hourly_{baseline_turnover}_{disag_id}
+        WHERE turnover = 'baseline'
+    ),
     hourly_data AS (
         SELECT
             lch."in.county",
@@ -1170,7 +1194,7 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             lch.year,
             lch.timestamp_hour,
             SUM(lch.county_hourly_cal_kwh) AS county_hourly_kwh
-        FROM long_county_hourly_{turnover}_{disag_id} lch
+        FROM hourly_rows lch
         INNER JOIN example_counties ec ON lch."in.county" = ec."in.county"
         WHERE lch.year IN ({baseyear}, 2050)
         AND lch.fuel = 'Electric'
@@ -1256,6 +1280,7 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
     """.format(
         values_clause=values_clause,
         turnover=turnover,
+        baseline_turnover=cfg.BASELINE_TURNOVER,
         disag_id=cfg.DISAG_ID,
         baseyear=cfg.BASE_YEAR
     )
@@ -1501,31 +1526,106 @@ def run_disaggregation_diagnostics(s3, athena_client, cfg: Config, sectors=("res
         test_missing_mults(s3, athena_client, cfg, f"test_missing_shape_ts_{s}.sql")
 
 
+def _run_county_tables(s3, athena_client, cfg: Config, kind: str, create_sql: str, insert_sql: str,
+                       force: bool, sectors):
+    """
+    Build the county_{kind} tables (one per sector, year, and turnover) using one shared
+    pool of Athena queries, so a slow query in one table doesn't leave workers idle.
+
+    Tables are dropped/created one at a time, only when the pool is about to run short of
+    queries. That way a run that stops early leaves only a few tables incomplete, rather
+    than having already dropped every table. After a failure, no new tables are started,
+    queries already submitted finish, and an error lists what still needs to be built.
+    """
+    jobs = [(s, y, t) for s in sectors for y in cfg.YEARS for t in cfg.TURNOVERS]
+    names = [f"county_{kind}_{s}_{y}_{t}_{cfg.DISAG_ID}" for s, y, t in jobs]
+    low_water = 2 * cfg.ATHENA_MAX_WORKERS
+    unfinished = {}     # started table -> number of queries that haven't succeeded
+    pending = {}        # future -> (table, label)
+    errors = []
+    n_handled = 0       # tables either started or skipped
+
+    def collect():
+        """Wait for at least one query to finish, then record all finished queries."""
+        finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+        for future in finished:
+            table, label = pending.pop(future)
+            try:
+                future.result()
+            except Exception as exc:
+                print(f"FAILED {label}: {exc}")
+                errors.append((label, exc))
+                continue
+            print(f"DONE {label}")
+            unfinished[table] -= 1
+            if unfinished[table] == 0:
+                print(f"TABLE COMPLETE: {table}")
+
+    pool = ThreadPoolExecutor(max_workers=cfg.ATHENA_MAX_WORKERS)
+    interrupted = True
+    try:
+        for (s, y, t), table in zip(jobs, names):
+            while len(pending) >= low_water and not errors:
+                collect()
+            if errors:
+                break
+            try:
+                if athena_table_exists(athena_client, cfg, table):
+                    if not force:
+                        print(f"SKIP (already exists): {table}")
+                        n_handled += 1
+                        continue
+                    unfinished[table] = -1  # incomplete from here on, until its queries are counted
+                    drop_athena_table_if_exists(athena_client, table, cfg)
+                    delete_folder_from_s3(s3, cfg.BUCKET_NAME, f"{cfg.DISAG_ID}/county_runs/{table}/")
+                unfinished[table] = -1
+                sql_to_s3table(athena_client, cfg, create_sql, s, y, t)
+                queries = build_queries_for_sql_file(cfg, insert_sql, s, y, t)
+            except Exception as exc:
+                print(f"FAILED preparing {table}: {exc}")
+                errors.append((f"preparing {table}", exc))
+                n_handled += 1
+                break
+            n_handled += 1
+            unfinished[table] = len(queries)
+            print(f"START {table}: {len(queries)} queries ({n_handled} of {len(jobs)} tables)")
+            for label, sql in queries:
+                future = pool.submit(execute_athena_query, athena_client, sql, cfg, is_create=False, wait=True)
+                pending[future] = (table, label)
+        while pending:
+            collect()
+        interrupted = False
+    finally:
+        pool.shutdown(wait=not interrupted, cancel_futures=interrupted)
+        incomplete = [t for t, n in unfinished.items() if n != 0]
+        not_started = names[n_handled:]
+        if interrupted or errors:
+            print(f"\ncounty_{kind} run stopped early.")
+            if incomplete:
+                print("INCOMPLETE tables. Before rerunning without --force, drop each one and delete "
+                      f"its folder in s3://{cfg.BUCKET_NAME}/{cfg.DISAG_ID}/county_runs/ "
+                      "(otherwise it will be skipped as already existing):")
+                print("\n".join(f"  {t}" for t in incomplete))
+            if not_started:
+                print("NOT STARTED (any existing version is from an earlier run):")
+                print("\n".join(f"  {t}" for t in not_started))
+
+    if errors:
+        raise RuntimeError(
+            f"{len(errors)} county_{kind} queries failed:\n"
+            + "\n".join(f"  {label}: {exc}" for label, exc in errors)
+        )
+
+
 def gen_countydata_annual(s3, athena_client, cfg: Config, force: bool = False, sectors=("res", "com")):
     """Run annual disaggregation, then diagnostics to catch missing/bad multipliers
     before burning time on the (much slower) hourly disaggregation."""
-    years = cfg.YEARS
-    turnovers = cfg.TURNOVERS
-
     # Sync measure_map.tsv to S3 so the Athena EXTERNAL table picks up any local changes
     s3_create_table_from_tsv(s3, athena_client, cfg.MEAS_MAP_PATH, cfg)
 
     # annual disaggregation
-    for s in sectors:
-        for y in years:
-            for t in turnovers:
-                ann_table = f"county_annual_{s}_{y}_{t}_{cfg.DISAG_ID}"
-                if athena_table_exists(athena_client, cfg, ann_table):
-                    if force:
-                        drop_athena_table_if_exists(athena_client, ann_table, cfg)
-                        delete_folder_from_s3(s3, cfg.BUCKET_NAME,
-                            f"{cfg.DISAG_ID}/county_runs/county_annual_{s}_{y}_{t}_{cfg.DISAG_ID}/")
-                    else:
-                        print(f"SKIP (already exists): {ann_table}")
-                        continue
-                for name in ["tbl_ann_county.sql",
-                "annual_county.sql"]:
-                    sql_to_s3table(athena_client, cfg, name, s, y, t)
+    _run_county_tables(s3, athena_client, cfg, "annual", "tbl_ann_county.sql", "annual_county.sql",
+                       force, sectors)
 
     # test_missing_shape_ts_{res,com}.sql only needs county_annual_* (just built above)
     # and mult_res_hourly/mult_com_hourly (already built by gen_multipliers), so this
@@ -1534,30 +1634,12 @@ def gen_countydata_annual(s3, athena_client, cfg: Config, force: bool = False, s
 
 
 def gen_countydata_hourly(s3, athena_client, cfg: Config, force: bool = False, sectors=("res", "com")):
-    years = cfg.YEARS
-    turnovers = cfg.TURNOVERS
-
     # Sync measure_map.tsv to S3 so the Athena EXTERNAL table picks up any local changes
     s3_create_table_from_tsv(s3, athena_client, cfg.MEAS_MAP_PATH, cfg)
 
     # hourly disaggregation
-    for s in sectors:
-        for y in years:
-            for t in turnovers:
-                hourly_table = f"county_hourly_{s}_{y}_{t}_{cfg.DISAG_ID}"
-                if athena_table_exists(athena_client, cfg, hourly_table):
-                    if force:
-                        drop_athena_table_if_exists(athena_client, hourly_table, cfg)
-                        delete_folder_from_s3(s3, cfg.BUCKET_NAME,
-                            f"{cfg.DISAG_ID}/county_runs/county_hourly_{s}_{y}_{t}_{cfg.DISAG_ID}/")
-                    else:
-                        print(f"SKIP (already exists): {hourly_table}")
-                        continue
-                for name in [
-                    "tbl_hr_county.sql",
-                    "hourly_county.sql"
-                ]:
-                    sql_to_s3table(athena_client, cfg, name, s, y, t)
+    _run_county_tables(s3, athena_client, cfg, "hourly", "tbl_hr_county.sql", "hourly_county.sql",
+                       force, sectors)
 
 
 def gen_countydata(s3, athena_client, cfg: Config, force: bool = False, sectors=("res", "com")):
@@ -1800,7 +1882,8 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 def _combine_countydata(
     sectors,
     years,
-    use_insert: bool = False
+    use_insert: bool = False,
+    keep_hourly_baseline: bool = True
 ):
 
     # ---- HOURLY ----
@@ -1836,6 +1919,9 @@ def _combine_countydata(
         'AND cm.fuel = h.fuel '
         'WHERE h.timestamp_hour IS NOT NULL'
     )
+    if not keep_hourly_baseline:
+        # also drops baseline rows from county_hourly tables built before they were skipped
+        hourly_select_tpl += " AND h.turnover != 'baseline'"
 
     cte_parts = []
     select_parts = []
@@ -1918,7 +2004,8 @@ def combine_countydata(s3_client, athena_client, cfg: Config, force: bool = Fals
         q_combined = _combine_countydata(
             ["res","com"],
             years,
-            use_insert=use_insert)
+            use_insert=use_insert,
+            keep_hourly_baseline=keeps_hourly_baseline(cfg, t))
 
         for qtype in ["annual", "hourly"]:
             q = q_combined[qtype].format(turnover=t, dest_bucket=cfg.BUCKET_NAME, disag_id=cfg.DISAG_ID)

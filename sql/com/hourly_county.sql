@@ -18,6 +18,7 @@ WITH filtered_annual AS (
       AND end_use = '{enduse}'
       AND "in.state" = '{state}'
       AND county_ann_kwh = county_ann_kwh
+      {baseline_filter}
 ),
 
 measure_map_ts_long AS (
