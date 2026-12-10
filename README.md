@@ -104,9 +104,10 @@ The disaggregated outputs can be converted to wide format for publication (`--co
 | `sector` | Building sector: com, res | String |
 | `scenario` | Scenario identifier | String |
 | `year` | Projection year | Integer |
-| `natural_gas.{end_use}.kwh` | Annual natural gas for the specified end-use, kWh | Float |
-| `electricity_uncal.{end_use}.kwh` | Annual electricity (uncalibrated) for the specified end-use, kWh | Float |
-| `electricity_cal.{end_use}.kwh` | Annual electricity (calibrated) for the specified end-use, kWh | Float |
+| `natural_gas.{end_use}.kwh` | Annual natural gas (uncalibrated) for the specified end-use, kWh | Float |
+| `natural_gas_calibrated.{end_use}.kwh` | Annual natural gas (calibrated) for the specified end-use (cooking, cooling, heating, water_heating, other), kWh | Float |
+| `electricity_uncalibrated.{end_use}.kwh` | Annual electricity (uncalibrated) for the specified end-use, kWh | Float |
+| `electricity_calibrated.{end_use}.kwh` | Annual electricity (calibrated) for the specified end-use, kWh | Float |
 | `propane.{end_use}.kwh` | Annual propane for the specified end-use, kWh | Float |
 | `biomass.{end_use}.kwh` | Annual biomass for the specified end-use, kWh | Float |
 | `other.{end_use}.kwh` | Annual consumption of other fuels for the specified end-use, kWh | Float |
@@ -121,8 +122,10 @@ The disaggregated outputs can be converted to wide format for publication (`--co
 | `sector` | Building sector: com, res | String |
 | `year` | Projection year | Integer |
 | `state` | State abbreviation (e.g. AL, WA) | String |
-| `electricity uncal.{end use}.kwh` | Annual electricity (uncalibrated) for the specified end-use, kWh | Float |
-| `electricity cal.{end use}.kwh` | Annual electricity (calibrated) for the specified end-use, kWh | Float |
+| `uncal_{end_use}` | Hourly electricity (uncalibrated) for the specified end-use, kWh | Float |
+| `cal_{end_use}` | Hourly electricity (calibrated) for the specified end-use, kWh | Float |
+| `uncal_natural_gas_{end_use}` | Hourly natural gas (uncalibrated) for the specified end-use (cooking, cooling, heating, water_heating, other), kWh | Float |
+| `cal_natural_gas_{end_use}` | Hourly natural gas (calibrated) for the specified end-use (cooking, cooling, heating, water_heating, other), kWh | Float |
 
 **Table 4:** Hourly county-level results in publication format
 

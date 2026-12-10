@@ -1611,9 +1611,9 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
         if baseline_exists:
             drop_athena_table_if_exists(athena_client, baseline_table, cfg)
             delete_folder_from_s3(s3_client, cfg.BUCKET_NAME,
-                f"{cfg.VERSION_ID}/wide/scout_annual_state_baseline/")
+                f"{cfg.DISAG_ID}/wide/scout_annual_state_baseline/")
         template = read_sql_file(f"{sql_dir}/long_to_wide_ann_baseline.sql", cfg)
-        q = template.format(dest_bucket=cfg.BUCKET_NAME, version=cfg.VERSION_ID, disag_id=cfg.DISAG_ID, years=", ".join(cfg.YEARS))
+        q = template.format(dest_bucket=cfg.BUCKET_NAME, disag_id=cfg.DISAG_ID, years=", ".join(cfg.YEARS))
         execute_athena_query(athena_client, q, cfg, is_create=False, wait=True)
 
     # scenarios
@@ -1665,9 +1665,12 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
     county_hourly_select_tpl = (
         'SELECT "year", "in.state" AS state, turnover AS scenario, sector, '
         "LOWER(REGEXP_REPLACE(end_use, '[^A-Za-z0-9]+', '_')) AS eu, "
-        'sum(county_hourly_cal_kwh) AS cal_elec, sum(county_hourly_uncal_kwh) AS uncal_elec1 '
+        # rows cover all fuels, so each sum must select its own fuel
+        "sum(CASE WHEN fuel = 'Electric' THEN county_hourly_cal_kwh END) AS cal_elec, "
+        "sum(CASE WHEN fuel = 'Electric' THEN county_hourly_uncal_kwh END) AS uncal_elec1, "
+        "sum(CASE WHEN fuel = 'Natural Gas' THEN county_hourly_cal_kwh END) AS cal_natural_gas "
         "FROM long_county_hourly_{turnover}_{disag_id} "
-        "WHERE turnover != 'baseline' "
+        "WHERE turnover != 'baseline' AND fuel IN ('Electric', 'Natural Gas') "
         'GROUP BY "year", "in.state", turnover, sector, end_use '
     )
     
@@ -1687,7 +1690,8 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
                 MAX(CASE WHEN sc.fuel_alias = 'uncal_elec'        THEN sc.state_ann_kwh END)     AS uncal_elec_val,
                 -- MAX(CASE WHEN sc.fuel_alias = 'uncal_elec'   THEN sc.state_ann_kwh END)     AS uncal_elec_scout_val,
                 MAX(hr.uncal_elec1) AS uncal_elec1_val,
-                MAX(hr.cal_elec)   AS cal_elec_val
+                MAX(hr.cal_elec)   AS cal_elec_val,
+                MAX(hr.cal_natural_gas) AS cal_natural_gas_val
             FROM scout_formatted sc
             FULL OUTER JOIN long_hourly hr
               ON sc.state   = hr.state
@@ -1714,12 +1718,14 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 
                 -- === COOLING ===
                 MAX(CASE WHEN eu = 'cooling_equip_' THEN natural_gas_val END) AS "natural_gas.cooling.kwh",
+                MAX(CASE WHEN eu = 'cooling_equip_' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.cooling.kwh",
                 MAX(CASE WHEN eu = 'cooling_equip_' THEN uncal_elec_val  END) AS "electricity_uncalibrated.cooling.kwh",
                 MAX(CASE WHEN eu = 'cooling_equip_' THEN cal_elec_val    END) AS "electricity_calibrated.cooling.kwh",
 
                 -- === HEATING ===
                 MAX(CASE WHEN eu = 'heating_equip_' THEN propane_val     END) AS "propane.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN natural_gas_val END) AS "natural_gas.heating.kwh",
+                MAX(CASE WHEN eu = 'heating_equip_' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN biomass_val     END) AS "biomass.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN other_val       END) AS "other.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN uncal_elec_val  END) AS "electricity_uncalibrated.heating.kwh",
@@ -1728,6 +1734,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
                 -- === WATER HEATING ===
                 MAX(CASE WHEN eu = 'water_heating' THEN propane_val     END) AS "propane.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN natural_gas_val END) AS "natural_gas.water_heating.kwh",
+                MAX(CASE WHEN eu = 'water_heating' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN other_val       END) AS "other.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN uncal_elec_val  END) AS "electricity_uncalibrated.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN cal_elec_val    END) AS "electricity_calibrated.water_heating.kwh",
@@ -1747,6 +1754,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
                 -- === COOKING ===
                 MAX(CASE WHEN eu = 'cooking' THEN propane_val     END) AS "propane.cooking.kwh",
                 MAX(CASE WHEN eu = 'cooking' THEN natural_gas_val END) AS "natural_gas.cooking.kwh",
+                MAX(CASE WHEN eu = 'cooking' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.cooking.kwh",
                 MAX(CASE WHEN eu = 'cooking' THEN uncal_elec_val  END) AS "electricity_uncalibrated.cooking.kwh",
                 MAX(CASE WHEN eu = 'cooking' THEN cal_elec_val    END) AS "electricity_calibrated.cooking.kwh",
 
@@ -1756,6 +1764,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 
                 -- === OTHER ===
                 MAX(CASE WHEN eu = 'other' THEN natural_gas_val END) AS "natural_gas.other.kwh",
+                MAX(CASE WHEN eu = 'other' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.other.kwh",
                 MAX(CASE WHEN eu = 'other' THEN other_val       END) AS "other.other.kwh",
                 MAX(CASE WHEN eu = 'other' THEN uncal_elec_val  END) AS "electricity_uncalibrated.other.kwh",
                 MAX(CASE WHEN eu = 'other' THEN cal_elec_val    END) AS "electricity_calibrated.other.kwh"
