@@ -153,8 +153,8 @@ state_height<-length(states)*1.8
 
 # ---- scenario-set helper & plotting -------------------------------------------
 # Scenario sets (ALWAYS start with "AEO 2026" = turnover "baseline"):
-#   S1: core range -- AEO, Reference, Fossil, First Cost, Agg. Fuel-Neutral, Agg. Electric, Aggressive
-#   S2: Agg. Electric sensitivities -- dual fuel backup, high data center load
+#   S1: core range -- AEO, Reference, High Oil & Gas, First Cost, High Eff. Innovation, High Load, High-Eff. Load
+#   S2: High Load Growth sensitivities -- dual fuel backup, high data center load
 # v1 sets:
 # set1_codes <- c("aeo","ref","fossil","state","accel","brk")
 # set2_codes <- c("aeo","min_switch","dual_switch","high_switch")
