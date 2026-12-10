@@ -10,7 +10,7 @@ import pandas as pd
 from io import StringIO
 from os import getcwd
 from argparse import ArgumentParser
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
 # Optional R support (platform-specific setup)
 import platform
@@ -40,23 +40,36 @@ pd.set_option("display.max_columns", None)
 # Configuration
 # ----------------------------
 
+def _load_dotenv(path: str = ".env"):
+    """Load KEY=VALUE lines from a local, git-ignored .env file into os.environ.
+
+    Variables that are already set in the environment take precedence, so
+    `export BSS_BUCKET=...` or `conda env config vars set BSS_BUCKET=...` override .env.
+    """
+    if not os.path.exists(path):
+        return
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            if key.startswith("export "):
+                key = key[len("export "):].strip()
+            os.environ.setdefault(key, val.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+
 class Config:
-    # Files/dirs
-    JSON_PATH = "json/input.json"
-    SQL_DIR = "sql"
-    MAP_EU_DIR = "map_eu"
-    MAP_MEAS_DIR = "map_meas"
-    ENVELOPE_MAP_PATH = os.path.join(MAP_MEAS_DIR, "envelope_map.tsv")
-    MEAS_MAP_PATH = os.path.join(MAP_MEAS_DIR, "measure_map.tsv")
-    CALIB_MULT_PATH = os.path.join(MAP_MEAS_DIR, "calibration_multipliers.tsv")
-    SCOUT_OUT_TSV = "scout/scout_tsv"
-    SCOUT_IN_JSON = "scout/scout_json"
-    OUTPUT_DIR = "agg_results"
+    # input/output file locations are set at the end of this class
 
     # data version identifiers
-    SCOUT_RUN_DATE = "2026-07-29"       # identifier for the Scout result vintage
+    SCOUT_RUN_DATE = "2026-11-16"       # identifier for the Scout result vintage
     VERSION_ID = "20260722"
-    DISAG_ID = "20260729"               # identifier for disaggregated energy data
+    DISAG_ID = "20261123"               # identifier for disaggregated energy data (v1.1: 20260729)
     WEATHER = "amy"
 
     # Max number of Athena queries to run concurrently (bounded by the account's
@@ -65,12 +78,15 @@ class Config:
     # use 15 for gen_county, combine_county to speed up the queries
     ATHENA_MAX_WORKERS = 3
 
-    # S3 locations
-    DATABASE_NAME = "euss_oedi"         # S3 database in which all tables are located
-    BUCKET_NAME = "margaretbucket"      # bucket in DATABASE_NAME where intermediate and long results will be stored
+    # S3 locations -- set per person who runs the workflow, via environment variables or a
+    # git-ignored .env file (copy .env.example to .env). The defaults below are only fallbacks.
+    # Which database/bucket each data version was built in is recorded in
+    # s3://{BUCKET_NAME}/{DISAG_ID}/run_manifest.json (see write_run_manifest) and RUNS.md.
+    DATABASE_NAME = os.environ.get("BSS_DATABASE", "euss_oedi")         # Athena database in which all tables are located
+    BUCKET_NAME = os.environ.get("BSS_BUCKET", "margaretbucket")        # bucket where intermediate and long results will be stored
     EXTERNAL_S3_DIR = "datasets"        # folder in BUCKET_NAME where the files in MAP_EU_DIR, MAP_MEAS_DIR, CALIB_MULT_PATH will be uploaded
-    DEST_BUCKET = "bss-workflow"        # bucket in DATABASE_NAME where publication ready results (e.g. wide tables) will be stored
-    PUBLISH_VERSION = "v5"              # top-level folder in DEST_BUCKET for this data release; bump (e.g. "v5") for a new shared release
+    DEST_BUCKET = os.environ.get("BSS_DEST_BUCKET", "bss-workflow")     # bucket where publication ready results (e.g. wide tables) will be stored
+    PUBLISH_VERSION = "v6"              # top-level folder in DEST_BUCKET for this data release; bump for a new shared release (see RUNS.md)
 
     # names of tables that contain disaggregation multipliers
     MULTIPLIERS_TABLES = [
@@ -94,17 +110,30 @@ class Config:
     # Scenarios to process
     # TURNOVERS = ["breakthrough", "ineff", "mid", "high", "stated"]
     # TURNOVERS = ['brk','aeo25_20to50_bytech_indiv','aeo25_20to50_bytech_gap_indiv']
-    # this is used in bss paper
-    TURNOVERS = ["aeo", "ref", "brk", "accel", "fossil", "state","dual_switch", "high_switch", "min_switch"]
+    # this is used in bss paper (v1, Scout batch/bss-v1)
+    # TURNOVERS = ["aeo", "ref", "brk", "accel", "fossil", "state","dual_switch", "high_switch", "min_switch"]
+    # v2 (Scout batch/bss-v2, run 2026-11-16); aeo_cal is used only for calibration (see opts.calibrate)
+    TURNOVERS = ["aeo", "ref", "fossil", "first_cost", "agg", "agg_elec", "agg_elec_dual", "agg_elec_hdc", "agg_neutral"]
+    CALIB_TURNOVER = "aeo_cal"  # Scout run with historical years (2020-2024) for calibration
     # TURNOVERS = ["aeo_010926"]
     # TURNOVERS = ['brk_010926']
     # TURNOVERS = ['brk_010926','aeo_010926']
 
+    # Every scenario carries its own copy of the baseline. Published baseline results and R graphs
+    # use the copy in BASELINE_TURNOVER, so to save time only the scenarios in
+    # HOURLY_BASELINE_TURNOVERS get hourly baseline rows (annual tables keep all of them).
+    # Set HOURLY_BASELINE_TURNOVERS = None to keep hourly baseline rows for every scenario.
+    BASELINE_TURNOVER = "aeo"
+    HOURLY_BASELINE_TURNOVERS = [BASELINE_TURNOVER, CALIB_TURNOVER]
+
     # scenarios that do NOT have envelope measures
-    no_env_meas = [ 
+    # NOTE: compared against f"{turnover}.json" in _gen_scoutdata_for_turnover, so bare
+    # names here never match and every scenario takes the envelope path (which also
+    # handles scenarios without packages)
+    no_env_meas = [
         "aeo",
+        "aeo_cal",
         "test",
-        "fossil",
         "aeo25_20to50_byeu_indiv",
         "aeo25_20to50_bytech_gap_indiv",
         "aeo25_20to50_bytech_indiv",
@@ -147,7 +176,8 @@ class Config:
     CALIB_MULT_PATH = os.path.join(MAP_MEAS_DIR, "calibration_multipliers.tsv")
     EIA_GROSS_PATH = "map_meas/eia_gross_consumption_by_state_sector_year_month.csv"    # file with monthly EIA electricity and gas consumption
     SCOUT_OUT_TSV = "scout/scout_tsv"         # location where transformed Scout files will be saved as TSV
-    SCOUT_IN_JSON = "scout/scout_json"     # location of raw JSON files from Scout
+    SCOUT_IN_JSON = "scout/scout_json_111626"     # location of raw JSON files from Scout (v1.1: scout/scout_json)
+    OUTPUT_DIR = "agg_results"                # local folder for aggregated results
 
     # Measures whose gap-model portion (see GAP SPLIT in _calc_annual_common) should be
     # kept out of the shared "Gap" bucket and routed to their own measure_map.tsv entry
@@ -837,6 +867,11 @@ def s3_insert_to_table_from_tsv(s3_client, athena_client, local_path: str, dest_
     execute_athena_query(athena_client, sql, cfg, is_create=True, wait=True)
 
 
+def keeps_hourly_baseline(cfg: Config, turnover: str) -> bool:
+    """True if this scenario's hourly tables should include baseline rows."""
+    return cfg.HOURLY_BASELINE_TURNOVERS is None or turnover in cfg.HOURLY_BASELINE_TURNOVERS
+
+
 def build_queries_for_sql_file(cfg: Config, sql_file: str, sectorid: str, yearid: str, turnover: str):
     """
     Render sql_file into one or more (label, sql) tuples, expanding {state}/{enduse}
@@ -857,7 +892,9 @@ def build_queries_for_sql_file(cfg: Config, sql_file: str, sectorid: str, yearid
         sectorlong=sectorlong,
         disag_id=cfg.DISAG_ID,
         baseyear=cfg.BASE_YEAR,
-    
+        # used in hourly_county.sql
+        baseline_filter="" if keeps_hourly_baseline(cfg, turnover) else "AND turnover != 'baseline'",
+
         mult_com_annual=cfg.MULTIPLIERS_TABLES[0],
         mult_res_annual=cfg.MULTIPLIERS_TABLES[1],
         mult_com_hourly=cfg.MULTIPLIERS_TABLES[2],
@@ -1139,6 +1176,16 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             {values_clause}
         ) AS t("in.county", example_type)
     ),
+    -- scenario rows from this scenario's table; baseline rows from the baseline scenario's table
+    hourly_rows AS (
+        SELECT "in.county", turnover, year, fuel, timestamp_hour, county_hourly_cal_kwh
+        FROM long_county_hourly_{turnover}_{disag_id}
+        WHERE turnover != 'baseline'
+        UNION ALL
+        SELECT "in.county", turnover, year, fuel, timestamp_hour, county_hourly_cal_kwh
+        FROM long_county_hourly_{baseline_turnover}_{disag_id}
+        WHERE turnover = 'baseline'
+    ),
     hourly_data AS (
         SELECT
             lch."in.county",
@@ -1147,7 +1194,7 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             lch.year,
             lch.timestamp_hour,
             SUM(lch.county_hourly_cal_kwh) AS county_hourly_kwh
-        FROM long_county_hourly_{turnover}_{disag_id} lch
+        FROM hourly_rows lch
         INNER JOIN example_counties ec ON lch."in.county" = ec."in.county"
         WHERE lch.year IN ({baseyear}, 2050)
         AND lch.fuel = 'Electric'
@@ -1233,6 +1280,7 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
     """.format(
         values_clause=values_clause,
         turnover=turnover,
+        baseline_turnover=cfg.BASELINE_TURNOVER,
         disag_id=cfg.DISAG_ID,
         baseyear=cfg.BASE_YEAR
     )
@@ -1478,31 +1526,106 @@ def run_disaggregation_diagnostics(s3, athena_client, cfg: Config, sectors=("res
         test_missing_mults(s3, athena_client, cfg, f"test_missing_shape_ts_{s}.sql")
 
 
+def _run_county_tables(s3, athena_client, cfg: Config, kind: str, create_sql: str, insert_sql: str,
+                       force: bool, sectors):
+    """
+    Build the county_{kind} tables (one per sector, year, and turnover) using one shared
+    pool of Athena queries, so a slow query in one table doesn't leave workers idle.
+
+    Tables are dropped/created one at a time, only when the pool is about to run short of
+    queries. That way a run that stops early leaves only a few tables incomplete, rather
+    than having already dropped every table. After a failure, no new tables are started,
+    queries already submitted finish, and an error lists what still needs to be built.
+    """
+    jobs = [(s, y, t) for s in sectors for y in cfg.YEARS for t in cfg.TURNOVERS]
+    names = [f"county_{kind}_{s}_{y}_{t}_{cfg.DISAG_ID}" for s, y, t in jobs]
+    low_water = 2 * cfg.ATHENA_MAX_WORKERS
+    unfinished = {}     # started table -> number of queries that haven't succeeded
+    pending = {}        # future -> (table, label)
+    errors = []
+    n_handled = 0       # tables either started or skipped
+
+    def collect():
+        """Wait for at least one query to finish, then record all finished queries."""
+        finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+        for future in finished:
+            table, label = pending.pop(future)
+            try:
+                future.result()
+            except Exception as exc:
+                print(f"FAILED {label}: {exc}")
+                errors.append((label, exc))
+                continue
+            print(f"DONE {label}")
+            unfinished[table] -= 1
+            if unfinished[table] == 0:
+                print(f"TABLE COMPLETE: {table}")
+
+    pool = ThreadPoolExecutor(max_workers=cfg.ATHENA_MAX_WORKERS)
+    interrupted = True
+    try:
+        for (s, y, t), table in zip(jobs, names):
+            while len(pending) >= low_water and not errors:
+                collect()
+            if errors:
+                break
+            try:
+                if athena_table_exists(athena_client, cfg, table):
+                    if not force:
+                        print(f"SKIP (already exists): {table}")
+                        n_handled += 1
+                        continue
+                    unfinished[table] = -1  # incomplete from here on, until its queries are counted
+                    drop_athena_table_if_exists(athena_client, table, cfg)
+                    delete_folder_from_s3(s3, cfg.BUCKET_NAME, f"{cfg.DISAG_ID}/county_runs/{table}/")
+                unfinished[table] = -1
+                sql_to_s3table(athena_client, cfg, create_sql, s, y, t)
+                queries = build_queries_for_sql_file(cfg, insert_sql, s, y, t)
+            except Exception as exc:
+                print(f"FAILED preparing {table}: {exc}")
+                errors.append((f"preparing {table}", exc))
+                n_handled += 1
+                break
+            n_handled += 1
+            unfinished[table] = len(queries)
+            print(f"START {table}: {len(queries)} queries ({n_handled} of {len(jobs)} tables)")
+            for label, sql in queries:
+                future = pool.submit(execute_athena_query, athena_client, sql, cfg, is_create=False, wait=True)
+                pending[future] = (table, label)
+        while pending:
+            collect()
+        interrupted = False
+    finally:
+        pool.shutdown(wait=not interrupted, cancel_futures=interrupted)
+        incomplete = [t for t, n in unfinished.items() if n != 0]
+        not_started = names[n_handled:]
+        if interrupted or errors:
+            print(f"\ncounty_{kind} run stopped early.")
+            if incomplete:
+                print("INCOMPLETE tables. Before rerunning without --force, drop each one and delete "
+                      f"its folder in s3://{cfg.BUCKET_NAME}/{cfg.DISAG_ID}/county_runs/ "
+                      "(otherwise it will be skipped as already existing):")
+                print("\n".join(f"  {t}" for t in incomplete))
+            if not_started:
+                print("NOT STARTED (any existing version is from an earlier run):")
+                print("\n".join(f"  {t}" for t in not_started))
+
+    if errors:
+        raise RuntimeError(
+            f"{len(errors)} county_{kind} queries failed:\n"
+            + "\n".join(f"  {label}: {exc}" for label, exc in errors)
+        )
+
+
 def gen_countydata_annual(s3, athena_client, cfg: Config, force: bool = False, sectors=("res", "com")):
     """Run annual disaggregation, then diagnostics to catch missing/bad multipliers
     before burning time on the (much slower) hourly disaggregation."""
-    years = cfg.YEARS
-    turnovers = cfg.TURNOVERS
-
     # Sync measure_map.tsv to S3 so the Athena EXTERNAL table picks up any local changes
     s3_create_table_from_tsv(s3, athena_client, cfg.MEAS_MAP_PATH, cfg)
 
     # annual disaggregation
-    for s in sectors:
-        for y in years:
-            for t in turnovers:
-                ann_table = f"county_annual_{s}_{y}_{t}_{cfg.DISAG_ID}"
-                if athena_table_exists(athena_client, cfg, ann_table):
-                    if force:
-                        drop_athena_table_if_exists(athena_client, ann_table, cfg)
-                        delete_folder_from_s3(s3, cfg.BUCKET_NAME,
-                            f"{cfg.DISAG_ID}/county_runs/county_annual_{s}_{y}_{t}_{cfg.DISAG_ID}/")
-                    else:
-                        print(f"SKIP (already exists): {ann_table}")
-                        continue
-                for name in ["tbl_ann_county.sql",
-                "annual_county.sql"]:
-                    sql_to_s3table(athena_client, cfg, name, s, y, t)
+    _run_county_tables(s3, athena_client, cfg, "annual", "tbl_ann_county.sql", "annual_county.sql",
+                       force, sectors)
 
     # test_missing_shape_ts_{res,com}.sql only needs county_annual_* (just built above)
     # and mult_res_hourly/mult_com_hourly (already built by gen_multipliers), so this
@@ -1511,30 +1634,12 @@ def gen_countydata_annual(s3, athena_client, cfg: Config, force: bool = False, s
 
 
 def gen_countydata_hourly(s3, athena_client, cfg: Config, force: bool = False, sectors=("res", "com")):
-    years = cfg.YEARS
-    turnovers = cfg.TURNOVERS
-
     # Sync measure_map.tsv to S3 so the Athena EXTERNAL table picks up any local changes
     s3_create_table_from_tsv(s3, athena_client, cfg.MEAS_MAP_PATH, cfg)
 
     # hourly disaggregation
-    for s in sectors:
-        for y in years:
-            for t in turnovers:
-                hourly_table = f"county_hourly_{s}_{y}_{t}_{cfg.DISAG_ID}"
-                if athena_table_exists(athena_client, cfg, hourly_table):
-                    if force:
-                        drop_athena_table_if_exists(athena_client, hourly_table, cfg)
-                        delete_folder_from_s3(s3, cfg.BUCKET_NAME,
-                            f"{cfg.DISAG_ID}/county_runs/county_hourly_{s}_{y}_{t}_{cfg.DISAG_ID}/")
-                    else:
-                        print(f"SKIP (already exists): {hourly_table}")
-                        continue
-                for name in [
-                    "tbl_hr_county.sql",
-                    "hourly_county.sql"
-                ]:
-                    sql_to_s3table(athena_client, cfg, name, s, y, t)
+    _run_county_tables(s3, athena_client, cfg, "hourly", "tbl_hr_county.sql", "hourly_county.sql",
+                       force, sectors)
 
 
 def gen_countydata(s3, athena_client, cfg: Config, force: bool = False, sectors=("res", "com")):
@@ -1588,9 +1693,9 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
         if baseline_exists:
             drop_athena_table_if_exists(athena_client, baseline_table, cfg)
             delete_folder_from_s3(s3_client, cfg.BUCKET_NAME,
-                f"{cfg.VERSION_ID}/wide/scout_annual_state_baseline/")
+                f"{cfg.DISAG_ID}/wide/scout_annual_state_baseline/")
         template = read_sql_file(f"{sql_dir}/long_to_wide_ann_baseline.sql", cfg)
-        q = template.format(dest_bucket=cfg.BUCKET_NAME, version=cfg.VERSION_ID, disag_id=cfg.DISAG_ID)
+        q = template.format(dest_bucket=cfg.BUCKET_NAME, disag_id=cfg.DISAG_ID, years=", ".join(cfg.YEARS))
         execute_athena_query(athena_client, q, cfg, is_create=False, wait=True)
 
     # scenarios
@@ -1642,9 +1747,12 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
     county_hourly_select_tpl = (
         'SELECT "year", "in.state" AS state, turnover AS scenario, sector, '
         "LOWER(REGEXP_REPLACE(end_use, '[^A-Za-z0-9]+', '_')) AS eu, "
-        'sum(county_hourly_cal_kwh) AS cal_elec, sum(county_hourly_uncal_kwh) AS uncal_elec1 '
+        # rows cover all fuels, so each sum must select its own fuel
+        "sum(CASE WHEN fuel = 'Electric' THEN county_hourly_cal_kwh END) AS cal_elec, "
+        "sum(CASE WHEN fuel = 'Electric' THEN county_hourly_uncal_kwh END) AS uncal_elec1, "
+        "sum(CASE WHEN fuel = 'Natural Gas' THEN county_hourly_cal_kwh END) AS cal_natural_gas "
         "FROM long_county_hourly_{turnover}_{disag_id} "
-        "WHERE turnover != 'baseline' "
+        "WHERE turnover != 'baseline' AND fuel IN ('Electric', 'Natural Gas') "
         'GROUP BY "year", "in.state", turnover, sector, end_use '
     )
     
@@ -1664,7 +1772,8 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
                 MAX(CASE WHEN sc.fuel_alias = 'uncal_elec'        THEN sc.state_ann_kwh END)     AS uncal_elec_val,
                 -- MAX(CASE WHEN sc.fuel_alias = 'uncal_elec'   THEN sc.state_ann_kwh END)     AS uncal_elec_scout_val,
                 MAX(hr.uncal_elec1) AS uncal_elec1_val,
-                MAX(hr.cal_elec)   AS cal_elec_val
+                MAX(hr.cal_elec)   AS cal_elec_val,
+                MAX(hr.cal_natural_gas) AS cal_natural_gas_val
             FROM scout_formatted sc
             FULL OUTER JOIN long_hourly hr
               ON sc.state   = hr.state
@@ -1691,12 +1800,14 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 
                 -- === COOLING ===
                 MAX(CASE WHEN eu = 'cooling_equip_' THEN natural_gas_val END) AS "natural_gas.cooling.kwh",
+                MAX(CASE WHEN eu = 'cooling_equip_' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.cooling.kwh",
                 MAX(CASE WHEN eu = 'cooling_equip_' THEN uncal_elec_val  END) AS "electricity_uncalibrated.cooling.kwh",
                 MAX(CASE WHEN eu = 'cooling_equip_' THEN cal_elec_val    END) AS "electricity_calibrated.cooling.kwh",
 
                 -- === HEATING ===
                 MAX(CASE WHEN eu = 'heating_equip_' THEN propane_val     END) AS "propane.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN natural_gas_val END) AS "natural_gas.heating.kwh",
+                MAX(CASE WHEN eu = 'heating_equip_' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN biomass_val     END) AS "biomass.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN other_val       END) AS "other.heating.kwh",
                 MAX(CASE WHEN eu = 'heating_equip_' THEN uncal_elec_val  END) AS "electricity_uncalibrated.heating.kwh",
@@ -1705,6 +1816,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
                 -- === WATER HEATING ===
                 MAX(CASE WHEN eu = 'water_heating' THEN propane_val     END) AS "propane.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN natural_gas_val END) AS "natural_gas.water_heating.kwh",
+                MAX(CASE WHEN eu = 'water_heating' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN other_val       END) AS "other.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN uncal_elec_val  END) AS "electricity_uncalibrated.water_heating.kwh",
                 MAX(CASE WHEN eu = 'water_heating' THEN cal_elec_val    END) AS "electricity_calibrated.water_heating.kwh",
@@ -1724,6 +1836,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
                 -- === COOKING ===
                 MAX(CASE WHEN eu = 'cooking' THEN propane_val     END) AS "propane.cooking.kwh",
                 MAX(CASE WHEN eu = 'cooking' THEN natural_gas_val END) AS "natural_gas.cooking.kwh",
+                MAX(CASE WHEN eu = 'cooking' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.cooking.kwh",
                 MAX(CASE WHEN eu = 'cooking' THEN uncal_elec_val  END) AS "electricity_uncalibrated.cooking.kwh",
                 MAX(CASE WHEN eu = 'cooking' THEN cal_elec_val    END) AS "electricity_calibrated.cooking.kwh",
 
@@ -1733,6 +1846,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 
                 -- === OTHER ===
                 MAX(CASE WHEN eu = 'other' THEN natural_gas_val END) AS "natural_gas.other.kwh",
+                MAX(CASE WHEN eu = 'other' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.other.kwh",
                 MAX(CASE WHEN eu = 'other' THEN other_val       END) AS "other.other.kwh",
                 MAX(CASE WHEN eu = 'other' THEN uncal_elec_val  END) AS "electricity_uncalibrated.other.kwh",
                 MAX(CASE WHEN eu = 'other' THEN cal_elec_val    END) AS "electricity_calibrated.other.kwh"
@@ -1743,7 +1857,7 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 
         SELECT *
         FROM wide
-        WHERE "year" IN (2026,2030,2035,2040,2045,2050)
+        WHERE "year" IN ({', '.join(cfg.YEARS)})
         ;
     """
     scout_parts = []
@@ -1768,7 +1882,8 @@ def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: boo
 def _combine_countydata(
     sectors,
     years,
-    use_insert: bool = False
+    use_insert: bool = False,
+    keep_hourly_baseline: bool = True
 ):
 
     # ---- HOURLY ----
@@ -1804,6 +1919,9 @@ def _combine_countydata(
         'AND cm.fuel = h.fuel '
         'WHERE h.timestamp_hour IS NOT NULL'
     )
+    if not keep_hourly_baseline:
+        # also drops baseline rows from county_hourly tables built before they were skipped
+        hourly_select_tpl += " AND h.turnover != 'baseline'"
 
     cte_parts = []
     select_parts = []
@@ -1886,7 +2004,8 @@ def combine_countydata(s3_client, athena_client, cfg: Config, force: bool = Fals
         q_combined = _combine_countydata(
             ["res","com"],
             years,
-            use_insert=use_insert)
+            use_insert=use_insert,
+            keep_hourly_baseline=keeps_hourly_baseline(cfg, t))
 
         for qtype in ["annual", "hourly"]:
             q = q_combined[qtype].format(turnover=t, dest_bucket=cfg.BUCKET_NAME, disag_id=cfg.DISAG_ID)
@@ -2037,13 +2156,17 @@ def bssbucket_insert(athena_client, cfg: Config):
     dest_bucket = cfg.DEST_BUCKET
 
     sectors = ["res", "com"]
+    # bucket_count = 1 makes Athena write a single file per state, so bssbucket_parquetmerge can
+    # move files within S3 instead of downloading and merging them
     query_template = """
         CREATE TABLE bss_county_hourly_{turnover}_amy_{sector}_{year}
         WITH (
             external_location = 's3://{dest_bucket}/{version}/county_hourly/{turnover}/sector={sector}/year={year}/',
             format = 'PARQUET',
             write_compression = 'SNAPPY',
-            partitioned_by = ARRAY['state']
+            partitioned_by = ARRAY['state'],
+            bucketed_by = ARRAY['county'],
+            bucket_count = 1
         ) AS
         SELECT *
         FROM wide_county_hourly_{turnover}_{disag_id}
@@ -2114,9 +2237,19 @@ def bssbucket_parquet_scout(s3_client, athena_client, cfg:Config):
         execute_athena_query_to_df2(s3_client, athena_client, q, tname, cfg)
 
 
+def _is_parquet_object(s3_client, bucket_name: str, key: str) -> bool:
+    """True if the S3 object starts with the Parquet magic bytes."""
+    try:
+        obj = s3_client.get_object(Bucket=bucket_name, Key=key, Range="bytes=0-3")
+        return obj["Body"].read() == b"PAR1"
+    except Exception:
+        return False
+
+
 def merge_and_replace_folders(s3_client, bucket_name: str, prefix: str):
     """
     Merge folders into parquet files and replace the original folders.
+    A folder that holds a single parquet file is moved within S3, without downloading it.
     
     Args:
         s3_client: Boto3 S3 client
@@ -2160,6 +2293,22 @@ def merge_and_replace_folders(s3_client, bucket_name: str, prefix: str):
 
         if not folder_files:
             print(f"No files found in folder {folder_name}")
+            continue
+
+        # Already a single parquet file: move it within S3 instead of downloading it
+        data_files = [obj for obj in folder_files if not obj["Key"].endswith("/")]
+        if len(data_files) == 1 and _is_parquet_object(s3_client, bucket_name, data_files[0]["Key"]):
+            source_key = data_files[0]["Key"]
+            parquet_key = f"{prefix}{folder_name}.parquet"
+            s3_client.copy({"Bucket": bucket_name, "Key": source_key}, bucket_name, parquet_key)
+            copied_size = s3_client.head_object(Bucket=bucket_name, Key=parquet_key)["ContentLength"]
+            if copied_size != data_files[0]["Size"]:
+                raise RuntimeError(
+                    f"Copy of s3://{bucket_name}/{source_key} is {copied_size} bytes, "
+                    f"expected {data_files[0]['Size']}; original folder was kept"
+                )
+            print(f"Moved s3://{bucket_name}/{source_key} to {parquet_key}")
+            delete_folder_from_s3(s3_client, bucket_name, folder_prefix)
             continue
 
         # Create temporary directory for this folder
@@ -2535,8 +2684,65 @@ def test_county(s3_client, athena_client, cfg: Config):
 # CLI & main entry
 # ----------------------------
 
+def _git_info():
+    """Return (commit, dirty) for the repo, or (None, None) if git is unavailable."""
+    import subprocess
+    try:
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                                text=True, check=True).stdout.strip()
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
+                                    capture_output=True, text=True, check=True).stdout.strip())
+        return commit, dirty
+    except Exception:
+        return None, None
+
+
+def write_run_manifest(s3_client, cfg: Config, steps):
+    """Append a record of this run to s3://{BUCKET_NAME}/{DISAG_ID}/run_manifest.json.
+
+    The manifest records which database/bucket, inputs, scenarios, and code version
+    produced the tables for a DISAG_ID, so that information doesn't depend on what is
+    currently set in Config. Failures here only print a warning and never stop a run.
+    """
+    key = f"{cfg.DISAG_ID}/run_manifest.json"
+    try:
+        try:
+            obj = s3_client.get_object(Bucket=cfg.BUCKET_NAME, Key=key)
+            manifest = json.loads(obj["Body"].read())
+        except s3_client.exceptions.NoSuchKey:
+            manifest = {"disag_id": cfg.DISAG_ID, "runs": []}
+
+        commit, dirty = _git_info()
+        manifest["runs"].append({
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "steps": steps,
+            "database": cfg.DATABASE_NAME,
+            "bucket": cfg.BUCKET_NAME,
+            "dest_bucket": cfg.DEST_BUCKET,
+            "publish_version": cfg.PUBLISH_VERSION,
+            "version_id": cfg.VERSION_ID,
+            "disag_id": cfg.DISAG_ID,
+            "scout_in_json": cfg.SCOUT_IN_JSON,
+            "scout_run_date": cfg.SCOUT_RUN_DATE,
+            "turnovers": cfg.TURNOVERS,
+            "calib_turnover": cfg.CALIB_TURNOVER,
+            "years": cfg.YEARS,
+            "n_states": len(cfg.US_STATES),
+            "weather": cfg.WEATHER,
+            "git_commit": commit,
+            "git_dirty": dirty,
+        })
+        s3_client.put_object(Bucket=cfg.BUCKET_NAME, Key=key,
+                             Body=json.dumps(manifest, indent=2).encode("utf-8"),
+                             ContentType="application/json")
+        print(f"Run recorded in s3://{cfg.BUCKET_NAME}/{key}")
+    except Exception as exc:
+        print(f"WARNING: could not write run manifest s3://{cfg.BUCKET_NAME}/{key}: {exc}")
+
+
 def main(opts):
     cfg = Config()
+    print(f"Athena database: {cfg.DATABASE_NAME} | bucket: {cfg.BUCKET_NAME} | DISAG_ID: {cfg.DISAG_ID}")
     if opts.max_workers:
         cfg.ATHENA_MAX_WORKERS = opts.max_workers
 
@@ -2555,7 +2761,7 @@ def main(opts):
     if opts.gen_scoutdata:
         s3, athena = get_boto3_clients()
         gen_scoutdata(s3, athena, cfg)
-        # run_r_script("annual_graphs.R")
+        run_r_script("annual_graphs.R")
 
     # disaggregate to county hourly; one table per sector, year, scenario combination
     if opts.gen_county:
@@ -2578,8 +2784,9 @@ def main(opts):
         s3, athena = get_boto3_clients()
         TURNOVERS_backup = cfg.TURNOVERS
         YEARS_backup = cfg.YEARS
-        cfg.TURNOVERS = ["aeo"]
-        
+        # v2 aeo.json only reports 2026-2050 (even years); aeo_cal.json has 2020-2050
+        cfg.TURNOVERS = [cfg.CALIB_TURNOVER]
+
         # Calibration multipliers are calculated from 2020-2024 subset
         cfg.YEARS = [str(i) for i in range(2020, 2025)]
         
@@ -2655,6 +2862,15 @@ def main(opts):
     if opts.gen_state_monthly_cal:
         s3, athena = get_boto3_clients()
         generate_state_monthly_for_cal(s3, athena, cfg)
+
+    # record which steps ran with which settings (skipped for the local-only --create_json)
+    steps = [name for name, val in vars(opts).items()
+             if val is True and name not in ("force", "create_json")]
+    if steps:
+        if opts.force:
+            steps.append("force")
+        s3, _ = get_boto3_clients()
+        write_run_manifest(s3, cfg, steps)
 
 
 if __name__ == "__main__":

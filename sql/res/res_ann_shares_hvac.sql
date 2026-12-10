@@ -7,9 +7,11 @@ WITH meta_filtered AS (
 	    meta."in.state",
 		chars.group_ann,
 		sum(meta."out.electricity.heating.energy_consumption" + meta."out.electricity.heating_hp_bkup.energy_consumption") as heating_elec,
-        sum(meta."out.natural_gas.heating.energy_consumption") as heating_ng,
-        sum(meta."out.fuel_oil.heating.energy_consumption") as heating_fo,
-        sum(meta."out.propane.heating.energy_consumption") as heating_prop,
+        -- Upgrades 4 and 9 (ASHP with existing fossil system as backup) report fossil heating in
+        -- heating_hp_bkup. Their heating column only has homes the upgrade doesn't apply to.
+        sum(CASE WHEN chars.upgrade IN ('4', '9') THEN meta."out.natural_gas.heating_hp_bkup.energy_consumption" ELSE meta."out.natural_gas.heating.energy_consumption" END) as heating_ng,
+        sum(CASE WHEN chars.upgrade IN ('4', '9') THEN meta."out.fuel_oil.heating_hp_bkup.energy_consumption" ELSE meta."out.fuel_oil.heating.energy_consumption" END) as heating_fo,
+        sum(CASE WHEN chars.upgrade IN ('4', '9') THEN meta."out.propane.heating_hp_bkup.energy_consumption" ELSE meta."out.propane.heating.energy_consumption" END) as heating_prop,
 		sum(meta."out.electricity.cooling.energy_consumption") as cooling
 	FROM "{meta_res}" as meta
 		INNER JOIN res_ann_hvac as chars ON meta."in.heating_fuel" = chars."in.heating_fuel"
@@ -192,7 +194,7 @@ WHERE cooling_total > 0
 
 UNION ALL
 
--- Fallback: Scout's reference-case measures (e.g. "Ref. Case {fuel} Heat, No Cooling")
+-- Fallback: Scout's reference-case measures (e.g. "Ref. Case <fuel> Heat, No Cooling")
 -- report nonzero Cooling (Equip.) energy for "no cool" groups even with no HVAC measure
 -- applied (original_ann = measure_ann), presumably modeling assumed future AC adoption
 -- in currently-no-cool homes. BuildStock's "no cool" characteristic group has zero
