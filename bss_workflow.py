@@ -2156,13 +2156,17 @@ def bssbucket_insert(athena_client, cfg: Config):
     dest_bucket = cfg.DEST_BUCKET
 
     sectors = ["res", "com"]
+    # bucket_count = 1 makes Athena write a single file per state, so bssbucket_parquetmerge can
+    # move files within S3 instead of downloading and merging them
     query_template = """
         CREATE TABLE bss_county_hourly_{turnover}_amy_{sector}_{year}
         WITH (
             external_location = 's3://{dest_bucket}/{version}/county_hourly/{turnover}/sector={sector}/year={year}/',
             format = 'PARQUET',
             write_compression = 'SNAPPY',
-            partitioned_by = ARRAY['state']
+            partitioned_by = ARRAY['state'],
+            bucketed_by = ARRAY['county'],
+            bucket_count = 1
         ) AS
         SELECT *
         FROM wide_county_hourly_{turnover}_{disag_id}
@@ -2233,9 +2237,19 @@ def bssbucket_parquet_scout(s3_client, athena_client, cfg:Config):
         execute_athena_query_to_df2(s3_client, athena_client, q, tname, cfg)
 
 
+def _is_parquet_object(s3_client, bucket_name: str, key: str) -> bool:
+    """True if the S3 object starts with the Parquet magic bytes."""
+    try:
+        obj = s3_client.get_object(Bucket=bucket_name, Key=key, Range="bytes=0-3")
+        return obj["Body"].read() == b"PAR1"
+    except Exception:
+        return False
+
+
 def merge_and_replace_folders(s3_client, bucket_name: str, prefix: str):
     """
     Merge folders into parquet files and replace the original folders.
+    A folder that holds a single parquet file is moved within S3, without downloading it.
     
     Args:
         s3_client: Boto3 S3 client
@@ -2279,6 +2293,22 @@ def merge_and_replace_folders(s3_client, bucket_name: str, prefix: str):
 
         if not folder_files:
             print(f"No files found in folder {folder_name}")
+            continue
+
+        # Already a single parquet file: move it within S3 instead of downloading it
+        data_files = [obj for obj in folder_files if not obj["Key"].endswith("/")]
+        if len(data_files) == 1 and _is_parquet_object(s3_client, bucket_name, data_files[0]["Key"]):
+            source_key = data_files[0]["Key"]
+            parquet_key = f"{prefix}{folder_name}.parquet"
+            s3_client.copy({"Bucket": bucket_name, "Key": source_key}, bucket_name, parquet_key)
+            copied_size = s3_client.head_object(Bucket=bucket_name, Key=parquet_key)["ContentLength"]
+            if copied_size != data_files[0]["Size"]:
+                raise RuntimeError(
+                    f"Copy of s3://{bucket_name}/{source_key} is {copied_size} bytes, "
+                    f"expected {data_files[0]['Size']}; original folder was kept"
+                )
+            print(f"Moved s3://{bucket_name}/{source_key} to {parquet_key}")
+            delete_folder_from_s3(s3_client, bucket_name, folder_prefix)
             continue
 
         # Create temporary directory for this folder
