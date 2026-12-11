@@ -2150,7 +2150,15 @@ def bssiefbucket_parquetmerge(s3_client, cfg: Config):
 #             pass
 
 
-def bssbucket_insert(athena_client, cfg: Config):
+def bssbucket_insert(s3_client, athena_client, cfg: Config, force: bool = False):
+    """
+    Write one publication table per scenario, sector and year to s3://{DEST_BUCKET}/{PUBLISH_VERSION}/county_hourly/.
+
+    A table that already exists is skipped, so a rerun after a failure only builds what is
+    missing; with force=True every table is dropped and its folder deleted, then rebuilt.
+    A table that doesn't exist has its folder deleted first, because a failed CREATE TABLE
+    can leave files behind and Athena won't write into a folder that isn't empty.
+    """
     turnovers = cfg.TURNOVERS
     years = cfg.YEARS
     dest_bucket = cfg.DEST_BUCKET
@@ -2173,19 +2181,26 @@ def bssbucket_insert(athena_client, cfg: Config):
         WHERE sector = '{sectorlong}' AND year = {year};
     """.strip()
 
-    queries = [
-        (
-            f"bss insert: {t} {s} {y}",
-            query_template.format(
-                turnover=t, sector=s, year=y, dest_bucket=dest_bucket, disag_id=cfg.DISAG_ID,
-                version=cfg.PUBLISH_VERSION,
-                sectorlong="Commercial" if s == "com" else "Residential",
-            ),
-        )
-        for t in turnovers
-        for s in sectors
-        for y in years
-    ]
+    queries = []
+    for t in turnovers:
+        for s in sectors:
+            for y in years:
+                table = f"bss_county_hourly_{t}_amy_{s}_{y}"
+                if athena_table_exists(athena_client, cfg, table):
+                    if not force:
+                        print(f"SKIP (already exists): {table}")
+                        continue
+                    drop_athena_table_if_exists(athena_client, table, cfg)
+                delete_folder_from_s3(s3_client, dest_bucket,
+                    f"{cfg.PUBLISH_VERSION}/county_hourly/{t}/sector={s}/year={y}/")
+                queries.append((
+                    f"bss insert: {t} {s} {y}",
+                    query_template.format(
+                        turnover=t, sector=s, year=y, dest_bucket=dest_bucket, disag_id=cfg.DISAG_ID,
+                        version=cfg.PUBLISH_VERSION,
+                        sectorlong="Commercial" if s == "com" else "Residential",
+                    ),
+                ))
     run_queries_concurrently(athena_client, cfg, queries, is_create=True)
 
 
@@ -2832,8 +2847,8 @@ def main(opts):
         run_r_script("county and hourly graphs.R")
 
     if opts.bssbucket_insert:
-        _, athena = get_boto3_clients()
-        bssbucket_insert(athena, cfg)
+        s3, athena = get_boto3_clients()
+        bssbucket_insert(s3, athena, cfg, force=opts.force)
 
     if opts.iefbucket_parquetmerge:
         s3, athena = get_boto3_clients()
@@ -2845,7 +2860,7 @@ def main(opts):
     if opts.bssbucket_parquetmerge:
         s3, athena = get_boto3_clients()
         # Insert and merge (BSS)
-        bssbucket_insert(athena, cfg)
+        bssbucket_insert(s3, athena, cfg, force=opts.force)
         bssbucket_parquetmerge(s3, cfg)
         merge_and_replace_folders(s3, 'bss-workflow', f"{cfg.PUBLISH_VERSION}/annual_results/")
         bssbucket_parquet_scout(s3, athena, cfg)
@@ -2886,7 +2901,7 @@ if __name__ == "__main__":
     parser.add_argument("--gen_county", action="store_true", help="Generate county data (annual + diagnostics, then hourly)")
     parser.add_argument("--gen_county_annual", action="store_true", help="Generate county annual data and run disaggregation diagnostics (fast; run before --gen_county_hourly)")
     parser.add_argument("--gen_county_hourly", action="store_true", help="Generate county hourly data (assumes annual tables already exist; slow)")
-    parser.add_argument("--force", action="store_true", help="Drop and clean S3 before regenerating (use with --gen_mults, --gen_county, --gen_county_annual, --gen_county_hourly, --combine_county, --convert_wide, or --gen_countyall)")
+    parser.add_argument("--force", action="store_true", help="Drop and clean S3 before regenerating (use with --gen_mults, --gen_county, --gen_county_annual, --gen_county_hourly, --combine_county, --convert_wide, --bssbucket_insert, --bssbucket_parquetmerge, or --gen_countyall)")
     parser.add_argument("--calibrate", action="store_true", help="Generate calibration multipliers and apply to existing county hourly tables")
     parser.add_argument("--combine_county", action="store_true", help="Combine county hourly tables")
     parser.add_argument("--gen_hourlyviz", action="store_true", help="Generate hourly visualizations")

@@ -696,6 +696,7 @@ The command line arguments for `bss_workflow.py` specify which parts of the work
 - `--bssbucket_parquetmerge`
   - Publishes and merges parquet folders in BSS buckets; also exports wide Scout parquet.
   - Use when you want fully merged state-level parquet deliverables.
+  - Both this and `--bssbucket_insert` skip publication tables that already exist, so a rerun after a failure only builds what is missing. Add `--force` to drop every table and delete its folder under `{PUBLISH_VERSION}/county_hourly/`, then publish again.
 
 - `--county_partition_mults`
   - Partitions disaggregation multipliers by county via UNLOAD; use for county-scoped multiplier exports.
