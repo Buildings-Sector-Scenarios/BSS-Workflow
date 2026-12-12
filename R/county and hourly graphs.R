@@ -407,6 +407,64 @@ for (i in 1:length(county_hourly_examples_list)){
   save_plot(paste0(graph_dir,"/example_peak_days_",names(county_hourly_examples_list)[i],".jpg"),psample,base_height = 18,base_width = 8,bg="white")
 }
 
+# example counties - summer and winter peak day line plots ----------------------------------------
+# The annual peak day can be in summer in one year and in winter in another, which mixes seasons
+# when comparing years. These plots pick the peak day separately within each season, so each
+# comparison stays within one season. Seasons match county_share_winter.sql.
+
+seasons <- list(Summer = 5:9, Winter = c(11, 12, 1, 2))
+season_labels <- c(Summer = "Summer (May-Sep)", Winter = "Winter (Nov-Feb)")
+
+for (i in 1:length(county_hourly_examples_list)){
+  scen <- names(county_hourly_examples_list)[i]
+  with_ex_labels<-county_hourly_examples_list[[i]]%>%
+    filter(peak_source_turnover!="baseline",day_type=="monthly_peak_day") %>%
+    left_join(ns %>% select(in.county,county_name),by="in.county") %>%
+    mutate(example_label=paste0(example_type,": ",county_name),
+           day_of_month=day(date))
+  seasonal<-bind_rows(lapply(names(seasons), function(s)
+    with_ex_labels %>% filter(month %in% seasons[[s]]) %>% mutate(season=s)))
+  # the scenario's highest hour within each season picks that season's peak day
+  maxes<-seasonal %>% filter(turnover!="baseline") %>%
+    group_by(season,year,in.county,example_label) %>%
+    filter(county_hourly_kwh==max(county_hourly_kwh)) %>% slice(1) %>% ungroup() %>%
+    select(season, year, date, example_label, in.county)
+  peak_days<-seasonal %>%
+    inner_join(maxes,by=c("season","year", "date", "example_label", "in.county"))
+  day_labels<-peak_days %>%
+    select(season,in.county,year,month,day_of_month,example_label) %>% unique() %>%
+    mutate(day_label=paste(month,day_of_month,sep="/"),x=if_else(year==min(year),3,13))
+  # two slide-sized figures per scenario, 6 counties each: summer on the top row, winter on the
+  # bottom row; geom_blank gives each county the same y range in both seasons
+  county_ymax<-peak_days %>% group_by(example_label) %>%
+    summarize(ymax=max(county_hourly_kwh)/1000,.groups="drop")
+  county_groups<-split(sort(unique(peak_days$example_label)),
+                       ceiling(seq_along(sort(unique(peak_days$example_label)))/6))
+  for (g in seq_along(county_groups)){
+    labs_g<-county_groups[[g]]
+    blank_g<-county_ymax %>% filter(example_label %in% labs_g) %>%
+      crossing(season=names(seasons)) %>% mutate(hour_of_day=12)
+    pseason<-peak_days %>% filter(example_label %in% labs_g) %>%
+      mutate(turnover=factor(turnover,levels=c("baseline",names(to[scenarios])),ordered=T)) %>%
+      ggplot(aes(color=factor(year)))+
+      geom_line(aes(x=hour_of_day,y=county_hourly_kwh/1000,linetype=turnover))+
+      geom_blank(data=blank_g,aes(x=hour_of_day,y=ymax),inherit.aes=FALSE)+
+      geom_text(data=day_labels %>% filter(example_label %in% labs_g),
+                y=-Inf,vjust=-.5,aes(x=x,label=day_label),show.legend = F,size=4) +
+      scale_x_continuous(name="Hour (EST)",breaks=c(0,6,12,18,24))+
+      scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
+      scale_color_brewer(name="",palette = "Dark2")+
+      scale_linetype(name="",labels=to)+
+      facet_wrap(~season+example_label,nrow=2,scales="free_y",
+                 labeller=labeller(season=season_labels,example_label=label_wrap_gen(22)))+
+      theme(legend.position="bottom",strip.background=element_blank())+
+      ggtitle(paste0(to[scen],": Summer and Winter Peak Days"),
+              subtitle="Day with the scenario's peak hour in each season. Labels show the day (month/day, 2018 weather) for each year.")
+    save_plot(paste0(graph_dir,"/example_peak_days_by_season_",scen,"_",g,".jpg"),pseason,
+              base_height = 7,base_width = 16,bg="white")
+  }
+}
+
 # example counties - monthly line plots --------------------------------------------------------
 
 example_labels<-county_hourly_examples_list[[i]]%>% select(in.county,example_type) %>% unique() %>%
