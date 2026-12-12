@@ -315,6 +315,36 @@ def run_queries_concurrently(athena_client, cfg: Config, queries, *, is_create: 
         )
 
 
+def run_jobs_concurrently(cfg: Config, jobs, *, max_workers: int = None):
+    """
+    Run independent jobs concurrently, such as SELECT queries whose results are downloaded.
+
+    `jobs` is a list of (label, fn) tuples, where fn takes no arguments. Returns a dict of
+    label -> fn's return value. Every job runs even if another fails; if any failed, raises
+    after all of them have finished.
+    """
+    if not jobs:
+        return {}
+    max_workers = max_workers or cfg.ATHENA_MAX_WORKERS
+    results, errors = {}, []
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_to_label = {pool.submit(fn): label for label, fn in jobs}
+        for future in as_completed(future_to_label):
+            label = future_to_label[future]
+            try:
+                results[label] = future.result()
+                print(f"DONE {label}")
+            except Exception as exc:
+                print(f"FAILED {label}: {exc}")
+                errors.append((label, exc))
+    if errors:
+        raise RuntimeError(
+            f"{len(errors)} of {len(jobs)} jobs failed:\n"
+            + "\n".join(f"  {label}: {exc}" for label, exc in errors)
+        )
+    return results
+
+
 def execute_athena_query_to_df(s3_client, athena_client, query: str, cfg: Config) -> pd.DataFrame:
     """
     Execute a SELECT and return a DataFrame.
@@ -1303,23 +1333,32 @@ def get_csvs_for_R(s3_client, athena_client, cfg: Config, for_calibration: bool 
     out_dir = "R/generated_csvs"
     os.makedirs(out_dir, exist_ok=True)
 
-    for t in turnovers:
-        for sql_file in sql_files:
-            sql_path = f"data_downloads/{sql_file}"
-            template = read_sql_file(sql_path, cfg)
+    # Every query is independent and writes its own CSV, so they all run concurrently
+    # (up to cfg.ATHENA_MAX_WORKERS at a time; set with --max_workers).
+    def download(q, out):
+        execute_athena_query_to_df(s3_client, athena_client, q, cfg).to_csv(out, index=False)
+        print(f"Saved {out}")
+
+    def download_examples(t, out):
+        # finding the example counties runs its own query first
+        q = county_hourly_examples_60_days(s3_client, athena_client, cfg, turnover=t)
+        download(q, out)
+
+    jobs = []
+    for sql_file in sql_files:
+        template = read_sql_file(f"data_downloads/{sql_file}", cfg)
+        for t in turnovers:
             q = template.format(turnover=t, dest_bucket=cfg.BUCKET_NAME, disag_id=cfg.DISAG_ID, baseyear=cfg.BASE_YEAR)
-            df = execute_athena_query_to_df(s3_client, athena_client, q, cfg)
             out = os.path.join(out_dir, f"{t}_{os.path.basename(sql_file).replace('.sql', '.csv')}")
-            df.to_csv(out, index=False)
-            print(f"Saved {out}")
+            jobs.append((f"{t} {sql_file}", lambda q=q, out=out: download(q, out)))
 
     # find the example days
     for t in turnovers:
-        q = county_hourly_examples_60_days(s3_client, athena_client, cfg, turnover=t)
-        df = execute_athena_query_to_df(s3_client, athena_client, q, cfg)
         out = os.path.join(out_dir, f"{t}_county_hourly_examples_60_days.csv")
-        df.to_csv(out, index=False)
-        print(f"Saved {out}")
+        jobs.append((f"{t} county_hourly_examples_60_days",
+                     lambda t=t, out=out: download_examples(t, out)))
+
+    run_jobs_concurrently(cfg, jobs)
 
 def get_csv_for_calibration(s3_client, athena_client, cfg: Config):
     t = cfg.TURNOVERS[0]
@@ -2614,17 +2653,22 @@ def test_county(s3_client, athena_client, cfg: Config):
 
     os.makedirs("diagnostics", exist_ok=True)
 
-    # test energy reaggregates to Scout results at end use and fuel level
+    # Run every test query (each test file x scenario) concurrently, up to
+    # cfg.ATHENA_MAX_WORKERS at a time, then check the results one test file at a time.
     sql_files = ["test_scout_disagg_fuel.sql","test_scout_disagg_enduse.sql"]
-    for sql_file in sql_files:
-        out_csv = f"./diagnostics/{sql_file.split('.')[0]}.csv"
-        dfs = []
+    meas_sql_file = "test_scout_disagg_meas.sql"
+    jobs = []
+    for sql_file in sql_files + [meas_sql_file]:
         template = read_sql_file(f"{sql_dir}/{sql_file}", cfg)
-
         for t in turnovers:
             q = template.format(dest_bucket=cfg.BUCKET_NAME, turnover=t, disag_id=disag_id, years=years_sql)
-            df = execute_athena_query_to_df(s3_client, athena_client, q, cfg)
-            dfs.append(df)
+            jobs.append(((sql_file, t), lambda q=q: execute_athena_query_to_df(s3_client, athena_client, q, cfg)))
+    results = run_jobs_concurrently(cfg, jobs)
+
+    # test energy reaggregates to Scout results at end use and fuel level
+    for sql_file in sql_files:
+        out_csv = f"./diagnostics/{sql_file.split('.')[0]}.csv"
+        dfs = [results[(sql_file, t)] for t in turnovers]
 
         final = pd.concat(dfs, ignore_index=True).drop_duplicates()
         if os.path.exists(out_csv):
@@ -2666,15 +2710,9 @@ def test_county(s3_client, athena_client, cfg: Config):
 
 
     # test energy reaggregates to Scout results at the measure level
-    sql_file = "test_scout_disagg_meas.sql"
+    sql_file = meas_sql_file
     out_csv = f"./diagnostics/{sql_file.split('.')[0]}.csv"
-    dfs = []
-    template = read_sql_file(f"{sql_dir}/{sql_file}", cfg)
-
-    for t in turnovers:
-        q = template.format(dest_bucket=cfg.BUCKET_NAME, turnover=t, disag_id=disag_id, years=years_sql)
-        df = execute_athena_query_to_df(s3_client, athena_client, q, cfg)
-        dfs.append(df.sort_values(by=["turnover"], ascending=[True]))
+    dfs = [results[(sql_file, t)].sort_values(by=["turnover"], ascending=[True]) for t in turnovers]
 
     final = pd.concat(dfs, ignore_index=True).drop_duplicates()
 
