@@ -23,6 +23,7 @@ theme_set(theme_bw())
 input_dir <- "generated_csvs" #directory where the csvs are stored
 filename_prefix <- ""
 graph_dir <- "graphs/county_hourly" #directory where the graphs will be written
+dir.create(file.path(graph_dir, "example_by_month"), recursive = TRUE, showWarnings = FALSE)
 
 # scenarios
 # v1: scenarios<-c("aeo", "ref", "fossil", "state", "accel", "brk", "dual_switch", "high_switch", "min_switch")
@@ -397,7 +398,7 @@ for (i in 1:length(county_hourly_examples_list)){
     mutate(turnover=factor(turnover,levels=c("baseline",names(to[scenarios])),ordered=T)) %>%
     ggplot(aes(color=factor(year)))+
     geom_line(aes(x=hour_of_day,y=county_hourly_kwh/1000,linetype=turnover))+
-    xlab("EST")+
+    xlab("Hour ending (EST)")+
     geom_text(data=day_labels,y=-Inf,vjust=-.5,aes(x=x,label=day_label),show.legend = F,size=8) +
     scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
     scale_color_brewer(name="",palette = "Dark2")+
@@ -451,7 +452,7 @@ for (i in 1:length(county_hourly_examples_list)){
       geom_blank(data=blank_g,aes(x=hour_of_day,y=ymax),inherit.aes=FALSE)+
       geom_text(data=day_labels %>% filter(example_label %in% labs_g),
                 y=-Inf,vjust=-.5,aes(x=x,label=day_label),show.legend = F,size=4) +
-      scale_x_continuous(name="Hour (EST)",breaks=c(0,6,12,18,24))+
+      scale_x_continuous(name="Hour ending (EST)",breaks=c(0,6,12,18,24))+
       scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
       scale_color_brewer(name="",palette = "Dark2")+
       scale_linetype(name="",labels=to)+
@@ -462,6 +463,33 @@ for (i in 1:length(county_hourly_examples_list)){
               subtitle="Day with the scenario's peak hour in each season. Labels show the day (month/day, 2018 weather) for each year.")
     save_plot(paste0(graph_dir,"/example_peak_days_by_season_",scen,"_",g,".jpg"),pseason,
               base_height = 7,base_width = 16,bg="white")
+
+    # same peak days, scenario only, split into residential and commercial load
+    # (needs res_hourly_kwh and com_hourly_kwh, added to the examples CSVs in Dec 2026)
+    if (all(c("res_hourly_kwh","com_hourly_kwh") %in% names(peak_days))){
+      psector<-peak_days %>% filter(example_label %in% labs_g, turnover!="baseline") %>%
+        select(season,example_label,year,hour_of_day,
+               Total=county_hourly_kwh,Residential=res_hourly_kwh,Commercial=com_hourly_kwh) %>%
+        pivot_longer(c(Total,Residential,Commercial),names_to="component",values_to="kwh") %>%
+        mutate(component=factor(component,levels=c("Total","Residential","Commercial"))) %>%
+        ggplot(aes(x=hour_of_day,y=kwh/1000,color=component,linetype=factor(year)))+
+        geom_line()+
+        geom_blank(data=blank_g,aes(x=hour_of_day,y=ymax),inherit.aes=FALSE)+
+        geom_text(data=day_labels %>% filter(example_label %in% labs_g),
+                  y=-Inf,vjust=-.5,aes(x=x,label=day_label,linetype=NULL),color="grey30",
+                  show.legend = F,size=4) +
+        scale_x_continuous(name="Hour ending (EST)",breaks=c(0,6,12,18,24))+
+        scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
+        scale_color_manual(name="",values=c(Total="black",Residential="#1b9e77",Commercial="#7570b3"))+
+        scale_linetype_manual(name="",values=c("solid","22"))+
+        facet_wrap(~season+example_label,nrow=2,scales="free_y",
+                   labeller=labeller(season=season_labels,example_label=label_wrap_gen(22)))+
+        theme(legend.position="bottom",strip.background=element_blank())+
+        ggtitle(paste0(to[scen],": Residential and Commercial Load on Summer and Winter Peak Days"),
+                subtitle="Same days as the seasonal peak-day plots (left label: first year, right label: last year).")
+      save_plot(paste0(graph_dir,"/example_peak_days_by_season_sector_",scen,"_",g,".jpg"),psector,
+                base_height = 7,base_width = 16,bg="white")
+    }
   }
 }
 
@@ -479,7 +507,7 @@ for (i in 1:length(county_hourly_examples_list)){
       ggplot(aes(x=hour_of_day))+
       geom_ribbon(aes(ymin=monthly_min_peak_day/1000,ymax=monthly_peak_day/1000,fill=factor(year)),alpha=.4)+
       geom_line(aes(y=monthly_mean/1000,color=factor(year)))+
-      xlab("EST")+
+      xlab("Hour ending (EST)")+
       scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
       scale_color_brewer(name="",palette = "Dark2")+
       scale_fill_brewer(name="",palette = "Dark2")+

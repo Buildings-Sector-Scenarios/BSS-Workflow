@@ -1208,11 +1208,11 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
     ),
     -- scenario rows from this scenario's table; baseline rows from the baseline scenario's table
     hourly_rows AS (
-        SELECT "in.county", turnover, year, fuel, timestamp_hour, county_hourly_cal_kwh
+        SELECT "in.county", turnover, year, sector, fuel, timestamp_hour, county_hourly_cal_kwh
         FROM long_county_hourly_{turnover}_{disag_id}
         WHERE turnover != 'baseline'
         UNION ALL
-        SELECT "in.county", turnover, year, fuel, timestamp_hour, county_hourly_cal_kwh
+        SELECT "in.county", turnover, year, sector, fuel, timestamp_hour, county_hourly_cal_kwh
         FROM long_county_hourly_{baseline_turnover}_{disag_id}
         WHERE turnover = 'baseline'
     ),
@@ -1222,13 +1222,21 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             ec.example_type,
             lch.turnover,
             lch.year,
-            lch.timestamp_hour,
-            SUM(lch.county_hourly_cal_kwh) AS county_hourly_kwh
+            -- timestamp_hour labels the END of the hour it covers (see README, "Hourly timestamps").
+            -- Shift to the start of the hour so the hour of day, day and month are right; the hour
+            -- labeled 2018-01-01 00:00 holds 2018-12-31 23:00-24:00, so put it back on Dec 31.
+            CASE WHEN year(lch.timestamp_hour - INTERVAL '1' HOUR) < 2018
+                 THEN lch.timestamp_hour - INTERVAL '1' HOUR + INTERVAL '1' YEAR
+                 ELSE lch.timestamp_hour - INTERVAL '1' HOUR END AS hour_start,
+            SUM(lch.county_hourly_cal_kwh) AS county_hourly_kwh,
+            -- sector split of county_hourly_kwh, for plots that show residential and commercial separately
+            SUM(CASE WHEN lch.sector = 'res' THEN lch.county_hourly_cal_kwh ELSE 0 END) AS res_hourly_kwh,
+            SUM(CASE WHEN lch.sector = 'com' THEN lch.county_hourly_cal_kwh ELSE 0 END) AS com_hourly_kwh
         FROM hourly_rows lch
         INNER JOIN example_counties ec ON lch."in.county" = ec."in.county"
         WHERE lch.year IN ({baseyear}, 2050)
         AND lch.fuel = 'Electric'
-        GROUP BY lch."in.county", ec.example_type, lch.turnover, lch.year, lch.timestamp_hour
+        GROUP BY 1, 2, 3, 4, 5
     ),
     monthly_peak_min_days AS (
         SELECT DISTINCT
@@ -1236,12 +1244,12 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             h.example_type,
             h.year,
             h.turnover AS peak_source_turnover,
-            month(h.timestamp_hour) AS month,
-            FIRST_VALUE(date_trunc('day', h.timestamp_hour)) 
-                OVER (PARTITION BY h."in.county", h.turnover, h.year, month(h.timestamp_hour)
+            month(h.hour_start) AS month,
+            FIRST_VALUE(date_trunc('day', h.hour_start)) 
+                OVER (PARTITION BY h."in.county", h.turnover, h.year, month(h.hour_start)
                     ORDER BY h.county_hourly_kwh DESC) AS peak_day,
-            FIRST_VALUE(date_trunc('day', h.timestamp_hour)) 
-                OVER (PARTITION BY h."in.county", h.turnover, h.year, month(h.timestamp_hour)
+            FIRST_VALUE(date_trunc('day', h.hour_start)) 
+                OVER (PARTITION BY h."in.county", h.turnover, h.year, month(h.hour_start)
                     ORDER BY h.county_hourly_kwh ASC) AS min_peak_day
         FROM hourly_data h
     ),
@@ -1253,16 +1261,18 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             h.turnover,
             md.peak_source_turnover,
             'monthly_peak_day' AS day_type,
-            month(h.timestamp_hour) AS month,
-            hour(h.timestamp_hour)+1 AS hour_of_day,
+            month(h.hour_start) AS month,
+            hour(h.hour_start)+1 AS hour_of_day,  -- hour ending, 1-24 EST
             h.county_hourly_kwh,
+            h.res_hourly_kwh,
+            h.com_hourly_kwh,
             md.peak_day AS "date"
         FROM hourly_data h
         INNER JOIN monthly_peak_min_days md
             ON h."in.county" = md."in.county"
            AND h.year = md.year
-           AND month(h.timestamp_hour) = md.month
-           AND date_trunc('day', h.timestamp_hour) = md.peak_day
+           AND month(h.hour_start) = md.month
+           AND date_trunc('day', h.hour_start) = md.peak_day
     ),
     monthly_min_profiles AS (
         SELECT
@@ -1272,16 +1282,18 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             h.turnover,
             md.peak_source_turnover,
             'monthly_min_peak_day' AS day_type,
-            month(h.timestamp_hour) AS month,
-            hour(h.timestamp_hour)+1 AS hour_of_day,
+            month(h.hour_start) AS month,
+            hour(h.hour_start)+1 AS hour_of_day,
             h.county_hourly_kwh,
+            h.res_hourly_kwh,
+            h.com_hourly_kwh,
             md.min_peak_day AS "date"
         FROM hourly_data h
         INNER JOIN monthly_peak_min_days md
             ON h."in.county" = md."in.county"
            AND h.year = md.year
-           AND month(h.timestamp_hour) = md.month
-           AND date_trunc('day', h.timestamp_hour) = md.min_peak_day
+           AND month(h.hour_start) = md.month
+           AND date_trunc('day', h.hour_start) = md.min_peak_day
     ),
     monthly_mean_profiles AS (
         SELECT
@@ -1291,12 +1303,14 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
             h.turnover,
             NULL AS peak_source_turnover,
             'monthly_mean' AS day_type,
-            month(h.timestamp_hour) AS month,
-            hour(h.timestamp_hour)+1 AS hour_of_day,
+            month(h.hour_start) AS month,
+            hour(h.hour_start)+1 AS hour_of_day,
             AVG(h.county_hourly_kwh) AS county_hourly_kwh,
+            AVG(h.res_hourly_kwh) AS res_hourly_kwh,
+            AVG(h.com_hourly_kwh) AS com_hourly_kwh,
             NULL AS "date"
         FROM hourly_data h
-        GROUP BY h."in.county", h.example_type, h.year, h.turnover, month(h.timestamp_hour), hour(h.timestamp_hour)
+        GROUP BY h."in.county", h.example_type, h.year, h.turnover, month(h.hour_start), hour(h.hour_start)
     )
     SELECT *
     FROM monthly_mean_profiles
