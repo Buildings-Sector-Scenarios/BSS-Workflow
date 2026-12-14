@@ -84,7 +84,7 @@ The column names and descriptions for the unformatted disaggregation results are
 | Variable Name | Description | Data Type |
 |---------------|-------------|-----------|
 | `in.county` | County identifier (FIPS codes, e.g. G0400270, G5300010, G5300050) | String |
-| `timestamp_hour` | Hourly timestamp (ISO 8601 with ms) | Timestamp |
+| `timestamp_hour` | Hourly timestamp (ISO 8601 with ms), Eastern Standard Time, end of the hour; see [Hourly Timestamps](#hourly-timestamps) | Timestamp |
 | `turnover` | Scenario identifier | String |
 | `county_hourly_uncal_kwh` | Hourly electricity (uncalibrated), kWh/h | Float |
 | `county_hourly_cal_kwh` | Hourly electricity (calibrated), kWh/h | Float |
@@ -118,7 +118,7 @@ The disaggregated outputs can be converted to wide format for publication (`--co
 |---------------|-------------|-----------|
 | `scenario` | Scenario identifier | String |
 | `county` | County identifier (FIPS codes, e.g. G0400270, G5300010, G5300050) | String |
-| `date_time` | Hourly timestamp (ISO 8601 with ms) | Timestamp |
+| `date_time` | Hourly timestamp (ISO 8601 with ms), Eastern Standard Time, end of the hour; see [Hourly Timestamps](#hourly-timestamps) | Timestamp |
 | `sector` | Building sector: com, res | String |
 | `year` | Projection year | Integer |
 | `state` | State abbreviation (e.g. AL, WA) | String |
@@ -128,6 +128,15 @@ The disaggregated outputs can be converted to wide format for publication (`--co
 | `cal_natural_gas_{end_use}` | Hourly natural gas (calibrated) for the specified end-use (cooking, cooling, heating, water_heating, other), kWh | Float |
 
 **Table 4:** Hourly county-level results in publication format
+
+### Hourly Timestamps
+
+- **Time zone:** All hourly results are in Eastern Standard Time (UTC-5) for every county, all year, with no daylight saving time. ResStock and ComStock time series use EST, and the workflow does not convert time zones. For a county in another time zone, subtract 1 hour for Central, 2 for Mountain and 3 for Pacific to get local standard time.
+- **Hour ending:** `timestamp_hour` (and `date_time` in the publication format) marks the end of the hour. The value at 2018-01-01 01:00 is the energy for 00:00-01:00. To get the hour of day or the day a value belongs to, subtract one hour first; otherwise the hour ending at midnight is counted in the next day.
+- **Year in `date_time`:** `date_time` is `timestamp_hour` (2018 weather) with the year replaced by the projection year.
+- **Known issue, 15-minute offset:** Each hour covers the 60 minutes ending 15 minutes before its label. ResStock and ComStock report 15-minute values stamped at the end of each interval (00:15 to 24:00). The hourly shares group the four values stamped in the same clock hour (:00, :15, :30 and :45) and label them with the next hour. So the value at 01:00 covers 23:45 the previous day to 00:45 instead of 00:00-01:00. This is not yet fixed; fixing it requires recalculating the hourly multipliers.
+- **Year boundary:** The 15-minute values stamped in the last hour of 2018 would be labeled 2019-01-01 00:00. They are labeled 2018-01-01 00:00 instead, so every year has 8,760 hours. With the offset above, the value at 2018-01-01 00:00 holds December 31, 22:45-23:45, and the value at 01:00 holds December 31, 23:45-24:00 plus January 1, 00:00-00:45.
+- **First hour of the year:** Commercial load in the first hour of January 1 is high in every end use (in Hennepin County, MN, about 20% above the next hour). This appears to come from the start of the ComStock simulation, not from real behavior.
 
 ## Installation and Environment Setup -- Python
 
