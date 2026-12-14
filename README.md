@@ -50,6 +50,9 @@ If desired, calculate new disaggregation multipliers using the mapping files and
 [Disaggregation](#disaggregation):
 Generate the hourly, county-level results. Includes some diagnostic checks.
 
+[Household and Building Counts (optional)](#household-and-building-counts-optional):
+Estimate the number of households and commercial buildings with electric heating (and, for households, cooling) by state, year, and scenario.
+
 [Calculating Calibration Multipliers (optional)](#calculating-calibration-multipliers-optional):
 Calculate monthly, state-level calibration multipliers using EIA data and disaggregated Scout results for historical years. Not required if you want to use the multipliers that are used in the BSS data release.
 
@@ -568,6 +571,44 @@ See [Tables 1 and 2](#output-schema) for the schemas of the outputs.
 ### Automated Quality Checks
 
 When performing the county hourly disaggregation, automatic checks are performed to confirm that the necessary disaggregation multipliers are defined and that the energy reaggregates to the raw Scout output. Files with the results of the checks can be found in `diagnostics`.
+
+## Household and Building Counts (optional)
+
+`hh_counts.py` estimates, for each state, year, and scenario, the number of residential heating units and commercial buildings, and how many of them have electric heating (and, for residential, cooling). It works directly from the Scout JSONs and is independent of the disaggregation: it does not need AWS and can be run at any time with `python hh_counts.py`.
+
+It reads `TURNOVERS` and `SCOUT_IN_JSON` from the `Config` class in `bss_workflow.py` (both must stay plain literal values), so it processes the same scenarios and Scout vintage as the disaggregation. Scenarios are processed in parallel; lower `N_WORKERS` at the top of the script if memory is tight (each worker holds one Scout JSON, up to ~2 GB). Besides the Scout JSONs, it uses `map_meas/com floor areas.csv` (commercial buildings by census division, building type, and year) and `map_meas/com state floor area shares.csv` (each state's share of its census division's floor area).
+
+Results are written to `agg_results` as `{scenario}_hh_counts.tsv` (Table 10) and `{scenario}_com_bldg_counts.tsv` (Table 11).
+
+| Column | Description | Type |
+|--------|-------------|------|
+| `year` | Projection year | Integer |
+| `state` | State abbreviation | String |
+| `heating_units_total` | Residential heating equipment units (Scout "Baseline Stock (units equipment)", Heating (Equip.)) | Float |
+| `heating_units_elec` | Heating units that are electric, including units switched to electricity by Scout measures | Float |
+| `cooling_units` | Heating units in homes with cooling | Float |
+| `share_elec_heat` | `heating_units_elec / heating_units_total` | Float |
+| `share_cooling` | `cooling_units / heating_units_total` | Float |
+| `scenario` | Scout scenario | String |
+
+**Table 10:** Residential counts (`{scenario}_hh_counts.tsv`)
+
+| Column | Description | Type |
+|--------|-------------|------|
+| `year` | Projection year | Integer |
+| `state` | State abbreviation | String |
+| `scenario` | Scout scenario | String |
+| `N_bldgs` | Commercial buildings, from the floor-area tables (the same in every scenario) | Float |
+| `N_bldgs_elec_heat` | Commercial buildings with electric heating | Float |
+
+**Table 11:** Commercial counts (`{scenario}_com_bldg_counts.tsv`)
+
+Method and limitations:
+- **Residential counts are heating equipment units, not households.** The script assumes one heating unit per household, but Scout's equipment stock is larger than the household count (e.g., ~146 million units nationally in 2026), so use the shares rather than the absolute counts where possible.
+- **Electric heating.** For each measure, all of its electric baseline stock counts as electric (same-fuel upgrades stay electric). For measures with no electric baseline stock, i.e., fuel switching to electricity, the stock that adopts the measure counts as electric. Dual-fuel heat pumps count as electric.
+- **Cooling (residential).** Each measure's baseline stock counts as having cooling, except for measures for homes without cooling (Scout measure names containing "No Cool"/"No Cooling"). For those, only the stock that adopts a heat pump gains cooling: electric heat pumps, and gas heat pumps (NGHP), which Scout models with gas cooling energy.
+- **Commercial.** Scout does not report commercial building counts. `N_bldgs` comes from the floor-area tables, and `N_bldgs_elec_heat` applies the electric share of Scout's commercial heating stock (TBtu heating served, using the same electric rule as residential) to `N_bldgs`.
+- These counts rely on Scout's "Measure Stock" metrics, which track stock turnover only in Scout runs from 2026-11 onward (Scout batch bss-v2). In earlier runs (bss-v1), they were near zero, so the counts do not capture fuel switching.
 
 ## Calculating Calibration Multipliers (optional)
 
