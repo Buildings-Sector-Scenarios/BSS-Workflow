@@ -67,9 +67,9 @@ class Config:
     # input/output file locations are set at the end of this class
 
     # data version identifiers
-    SCOUT_RUN_DATE = "2026-11-16"       # identifier for the Scout result vintage
+    SCOUT_RUN_DATE = "2026-12-16"       # identifier for the Scout result vintage
     VERSION_ID = "20260722"
-    DISAG_ID = "20261123"               # identifier for disaggregated energy data (v1.1: 20260729)
+    DISAG_ID = "20261216"               # identifier for disaggregated energy data (v2: 20261123, v1.1: 20260729)
     WEATHER = "amy"
 
     # Max number of Athena queries to run concurrently (bounded by the account's
@@ -86,7 +86,7 @@ class Config:
     BUCKET_NAME = os.environ.get("BSS_BUCKET", "margaretbucket")        # bucket where intermediate and long results will be stored
     EXTERNAL_S3_DIR = "datasets"        # folder in BUCKET_NAME where the files in MAP_EU_DIR, MAP_MEAS_DIR, CALIB_MULT_PATH will be uploaded
     DEST_BUCKET = os.environ.get("BSS_DEST_BUCKET", "bss-workflow")     # bucket where publication ready results (e.g. wide tables) will be stored
-    PUBLISH_VERSION = "v6"              # top-level folder in DEST_BUCKET for this data release; bump for a new shared release (see RUNS.md)
+    PUBLISH_VERSION = "v7"              # top-level folder in DEST_BUCKET for this data release; bump for a new shared release (see RUNS.md)
 
     # names of tables that contain disaggregation multipliers
     MULTIPLIERS_TABLES = [
@@ -176,7 +176,7 @@ class Config:
     CALIB_MULT_PATH = os.path.join(MAP_MEAS_DIR, "calibration_multipliers.tsv")
     EIA_GROSS_PATH = "map_meas/eia_gross_consumption_by_state_sector_year_month.csv"    # file with monthly EIA electricity and gas consumption
     SCOUT_OUT_TSV = "scout/scout_tsv"         # location where transformed Scout files will be saved as TSV
-    SCOUT_IN_JSON = "scout/scout_json_111626"     # location of raw JSON files from Scout (v1.1: scout/scout_json)
+    SCOUT_IN_JSON = "scout/scout_json_121626"     # location of raw JSON files from Scout (v2: scout/scout_json_111626, v1.1: scout/scout_json)
     OUTPUT_DIR = "agg_results"                # local folder for aggregated results
 
     # Measures whose gap-model portion (see GAP SPLIT in _calc_annual_common) should be
