@@ -22,7 +22,15 @@ ts_not_agg AS (
 		WHEN extract(YEAR FROM DATE_TRUNC('hour', from_unixtime(ts."timestamp" / 1000000000)) + INTERVAL '1' HOUR) = 2019 THEN DATE_TRUNC('hour', from_unixtime(ts."timestamp" / 1000000000)) - INTERVAL '1' YEAR + INTERVAL '1' HOUR
 		ELSE DATE_TRUNC('hour', from_unixtime(ts."timestamp" / 1000000000)) + INTERVAL '1' HOUR END as timestamp_hour,
 		ts."out.electricity.heating.energy_consumption" + ts."out.electricity.heating_hp_bkup.energy_consumption" as heating_elec,
-		ts."out.fuel_oil.heating.energy_consumption" + ts."out.natural_gas.heating.energy_consumption" + ts."out.propane.heating.energy_consumption" as heating_fossil	FROM "{ts_res}" as ts
+		-- Upgrades 4 and 9 (ASHP with existing fossil system as backup): homes that get the
+		-- upgrade report all fossil heating in the heating_hp_bkup columns and 0 in heating.
+		-- Homes the upgrade doesn't apply to still report their baseline furnace/boiler in
+		-- heating, so use only heating_hp_bkup here to keep them out of the backup shape.
+		CASE WHEN meta_shapes.upgrade IN ('4', '9')
+			THEN ts."out.fuel_oil.heating_hp_bkup.energy_consumption" + ts."out.natural_gas.heating_hp_bkup.energy_consumption" + ts."out.propane.heating_hp_bkup.energy_consumption"
+			ELSE ts."out.fuel_oil.heating.energy_consumption" + ts."out.natural_gas.heating.energy_consumption" + ts."out.propane.heating.energy_consumption"
+		END as heating_fossil
+	FROM "{ts_res}" as ts
 	INNER JOIN meta_shapes ON ts.bldg_id = meta_shapes.bldg_id
 		AND ts.upgrade = meta_shapes.upgrade
 	WHERE ts.state='{state}'

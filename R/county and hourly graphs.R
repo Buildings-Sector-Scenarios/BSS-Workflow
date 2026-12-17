@@ -23,9 +23,11 @@ theme_set(theme_bw())
 input_dir <- "generated_csvs" #directory where the csvs are stored
 filename_prefix <- ""
 graph_dir <- "graphs/county_hourly" #directory where the graphs will be written
+dir.create(file.path(graph_dir, "example_by_month"), recursive = TRUE, showWarnings = FALSE)
 
 # scenarios
-scenarios<-c("aeo", "ref", "fossil", "state", "accel", "brk", "dual_switch", "high_switch", "min_switch")
+# v1: scenarios<-c("aeo", "ref", "fossil", "state", "accel", "brk", "dual_switch", "high_switch", "min_switch")
+scenarios<-c("aeo", "ref", "fossil", "first_cost", "agg", "agg_elec", "agg_elec_dual", "agg_elec_hdc", "agg_neutral")
 # scenario to get the baseline (AEO 2023) data from
 scenario_for_baseline <- "aeo"
 
@@ -64,24 +66,8 @@ geo_counties<-read_csv("../map_meas/emm_county_map.csv") %>% filter(subregion!="
 
 # for labeling ---------------------------------------------------------------
 
-# Scout scenarios -- every value of "turnover" should be here
-# this is the order they'll be shown in the plots
-to<-c(baseline="baseline",
-      aeo="AEO 2025",
-      ref="Reference",
-      fossil="Fossil Favorable",
-      stated_policies="Stated Policies",
-      mid="Mid",
-      high="High",
-      state="State and Local Action",
-      accel="Accelerated Innovation",
-      breakthrough="Breakthrough",
-      brk="Breakthrough",
-      ineff="Inefficient",
-      dual_switch="Dual Switch",
-      high_switch="High Switch",
-      min_switch="Min Switch"
-)
+# scenario labels (to, to_wrap) are shared with annual_graphs.R
+source("scenario_labels.R")
 # sector
 s_label<-c(com="Commercial",res="Residential",all="All Buildings")
 # end uses
@@ -91,8 +77,11 @@ eu<-c(`Computers and Electronics`="Computers and Electronics",Cooking="Cooking",
 #fill colors for end use annual graphs
 colors<-c("#e41a1c","#fbb4ae","#377eb8","#b3cde3","#4daf4a","#ccebc5","#984ea3","#decbe4","#ff7f00","#fed9a6","#ffee33","#ffffcc","#a65628","#e5d8bd","#f781bf","#fddaec","#999999","#f2f2f2")
 #for % change in energy and peak
-color_interp <- gradient_n_pal(colours = c("#2A7062","#80cdc1", "#f5f5f5", "#dfc27d", "#bf812d", "#8c510a","#583A17", "black"), 
+color_interp_raw <- gradient_n_pal(colours = c("#2A7062","#80cdc1", "#f5f5f5", "#dfc27d", "#bf812d", "#8c510a","#583A17", "black"),
                                values = c(-1, -.25, 0, .25, .5, 1,3,20), space = "Lab")
+# clamp to the palette range so values beyond +2000% get the darkest color
+# instead of NA (which draws as white, i.e. looks like missing data)
+color_interp <- function(x) color_interp_raw(squish(x, range = c(-1, 20)))
 
 #for top hrs and winter/summer ratio 
 diverg<-c("#9e3d22","#e36621","#fcad52","#ffffff","#95c5e1","#5b8fbc","#2b5c8a")
@@ -318,9 +307,9 @@ p100<-county_map %>% ggplot()+
         legend.position="bottom",legend.key.width = unit(1,"in"),
         panel.spacing = unit(0, "in"),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=10),strip.text.x = element_text(size=10))+
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   ggtitle("Share of Top 100 Hours in the Winter")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share.jpg"), p100, base_height = 6,bg="white")
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share.jpg"), p100, base_height = 6, base_width = 1.6*length(scen_filtered),bg="white")
 
 p100_hist<-county_share_winter %>%
   filter(turnover %in% scen_filtered) %>%
@@ -329,13 +318,13 @@ p100_hist<-county_share_winter %>%
   ggplot(aes(x=percent_binned,y=after_stat(count/3107),fill=fill_color))+
   geom_bar()+
   scale_fill_identity() +
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   scale_x_continuous(labels=percent_format())+
   scale_y_continuous(n.breaks=4,expand=expansion(add=0,mult=c(0,.05)),labels=percent_format())+
   theme(panel.grid.minor.y = element_blank(),axis.title = element_blank(),plot.margin=margin(b = 0),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=10),strip.text.x = element_text(size=10))+
   ggtitle("Share of Top 100 Hours in the Winter")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share_hist.jpg"), p100_hist, base_height = 6,bg="white")
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_100_hrs_share_hist.jpg"), p100_hist, base_height = 6, base_width = 1.6*length(scen_filtered),bg="white")
 
 
 
@@ -366,9 +355,9 @@ ratio_map<-county_map %>% ggplot()+
         legend.position="bottom",legend.key.width = unit(1,"in"),
         panel.spacing = unit(0, "in"),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=10),strip.text.x = element_text(size=10))+
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   ggtitle("Ratio of Winter Peak to Summer Peak")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio.jpg"),ratio_map,base_height = 6,bg="white")
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio.jpg"),ratio_map,base_height = 6, base_width = 1.6*length(scen_filtered),bg="white")
 
 
 ratio_hist<-peak_ratio %>% 
@@ -379,14 +368,14 @@ ratio_hist<-peak_ratio %>%
   geom_vline(xintercept=0,color="gray50")+
   geom_bar(stat="count")+
   scale_fill_identity() +
-  facet_grid(year~turnover,labeller = labeller(turnover=to))+
+  facet_grid(year~turnover,labeller = labeller(turnover=to_wrap))+
   scale_x_continuous(labels= function(x) round(10^x, 2))+
   coord_cartesian(xlim=c(log10(.25),log10(4)))+
   scale_y_continuous(n.breaks=4,expand=expansion(add=0,mult=c(0,.05)),labels=percent_format())+
   theme(panel.grid.minor.y = element_blank(),axis.title = element_blank(),plot.margin=margin(b = 0),
         strip.background = element_blank(),strip.text.y = element_text(angle=-90,size=12),strip.text.x = element_text(size=12))+
   ggtitle("Ratio of Winter Peak to Summer Peak")
-save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio_hist.jpg"),ratio_hist,base_height = 6,bg="white",base_asp = 2)
+save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio_hist.jpg"),ratio_hist,base_height = 6, base_width = 1.6*length(scen_filtered),bg="white",base_asp = 2)
 
 
 # example counties - peak day line plots --------------------------------------------------------
@@ -409,7 +398,7 @@ for (i in 1:length(county_hourly_examples_list)){
     mutate(turnover=factor(turnover,levels=c("baseline",names(to[scenarios])),ordered=T)) %>%
     ggplot(aes(color=factor(year)))+
     geom_line(aes(x=hour_of_day,y=county_hourly_kwh/1000,linetype=turnover))+
-    xlab("EST")+
+    xlab("Hour ending (EST)")+
     geom_text(data=day_labels,y=-Inf,vjust=-.5,aes(x=x,label=day_label),show.legend = F,size=8) +
     scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
     scale_color_brewer(name="",palette = "Dark2")+
@@ -417,6 +406,91 @@ for (i in 1:length(county_hourly_examples_list)){
     facet_wrap(~example_label,scales="free",ncol=2)+
     ggtitle("Day with the Peak Hour")
   save_plot(paste0(graph_dir,"/example_peak_days_",names(county_hourly_examples_list)[i],".jpg"),psample,base_height = 18,base_width = 8,bg="white")
+}
+
+# example counties - summer and winter peak day line plots ----------------------------------------
+# The annual peak day can be in summer in one year and in winter in another, which mixes seasons
+# when comparing years. These plots pick the peak day separately within each season, so each
+# comparison stays within one season. Seasons match county_share_winter.sql.
+
+seasons <- list(Summer = 5:9, Winter = c(11, 12, 1, 2))
+season_labels <- c(Summer = "Summer (May-Sep)", Winter = "Winter (Nov-Feb)")
+
+for (i in 1:length(county_hourly_examples_list)){
+  scen <- names(county_hourly_examples_list)[i]
+  with_ex_labels<-county_hourly_examples_list[[i]]%>%
+    filter(peak_source_turnover!="baseline",day_type=="monthly_peak_day") %>%
+    left_join(ns %>% select(in.county,county_name),by="in.county") %>%
+    mutate(example_label=paste0(example_type,": ",county_name),
+           day_of_month=day(date))
+  seasonal<-bind_rows(lapply(names(seasons), function(s)
+    with_ex_labels %>% filter(month %in% seasons[[s]]) %>% mutate(season=s)))
+  # the scenario's highest hour within each season picks that season's peak day
+  maxes<-seasonal %>% filter(turnover!="baseline") %>%
+    group_by(season,year,in.county,example_label) %>%
+    filter(county_hourly_kwh==max(county_hourly_kwh)) %>% slice(1) %>% ungroup() %>%
+    select(season, year, date, example_label, in.county)
+  peak_days<-seasonal %>%
+    inner_join(maxes,by=c("season","year", "date", "example_label", "in.county"))
+  day_labels<-peak_days %>%
+    select(season,in.county,year,month,day_of_month,example_label) %>% unique() %>%
+    mutate(day_label=paste(month,day_of_month,sep="/"),x=if_else(year==min(year),3,13))
+  # two slide-sized figures per scenario, 6 counties each: summer on the top row, winter on the
+  # bottom row; geom_blank gives each county the same y range in both seasons
+  county_ymax<-peak_days %>% group_by(example_label) %>%
+    summarize(ymax=max(county_hourly_kwh)/1000,.groups="drop")
+  county_groups<-split(sort(unique(peak_days$example_label)),
+                       ceiling(seq_along(sort(unique(peak_days$example_label)))/6))
+  for (g in seq_along(county_groups)){
+    labs_g<-county_groups[[g]]
+    blank_g<-county_ymax %>% filter(example_label %in% labs_g) %>%
+      crossing(season=names(seasons)) %>% mutate(hour_of_day=12)
+    pseason<-peak_days %>% filter(example_label %in% labs_g) %>%
+      mutate(turnover=factor(turnover,levels=c("baseline",names(to[scenarios])),ordered=T)) %>%
+      ggplot(aes(color=factor(year)))+
+      geom_line(aes(x=hour_of_day,y=county_hourly_kwh/1000,linetype=turnover))+
+      geom_blank(data=blank_g,aes(x=hour_of_day,y=ymax),inherit.aes=FALSE)+
+      geom_text(data=day_labels %>% filter(example_label %in% labs_g),
+                y=-Inf,vjust=-.5,aes(x=x,label=day_label),show.legend = F,size=4) +
+      scale_x_continuous(name="Hour ending (EST)",breaks=c(0,6,12,18,24))+
+      scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
+      scale_color_brewer(name="",palette = "Dark2")+
+      scale_linetype(name="",labels=to)+
+      facet_wrap(~season+example_label,nrow=2,scales="free_y",
+                 labeller=labeller(season=season_labels,example_label=label_wrap_gen(22)))+
+      theme(legend.position="bottom",strip.background=element_blank())+
+      ggtitle(paste0(to[scen],": Summer and Winter Peak Days"),
+              subtitle="Day with the scenario's peak hour in each season. Labels show the day (month/day, 2018 weather) for each year.")
+    save_plot(paste0(graph_dir,"/example_peak_days_by_season_",scen,"_",g,".jpg"),pseason,
+              base_height = 7,base_width = 16,bg="white")
+
+    # same peak days, scenario only, split into residential and commercial load
+    # (needs res_hourly_kwh and com_hourly_kwh, added to the examples CSVs in Dec 2026)
+    if (all(c("res_hourly_kwh","com_hourly_kwh") %in% names(peak_days))){
+      psector<-peak_days %>% filter(example_label %in% labs_g, turnover!="baseline") %>%
+        select(season,example_label,year,hour_of_day,
+               Total=county_hourly_kwh,Residential=res_hourly_kwh,Commercial=com_hourly_kwh) %>%
+        pivot_longer(c(Total,Residential,Commercial),names_to="component",values_to="kwh") %>%
+        mutate(component=factor(component,levels=c("Total","Residential","Commercial"))) %>%
+        ggplot(aes(x=hour_of_day,y=kwh/1000,color=component,linetype=factor(year)))+
+        geom_line()+
+        geom_blank(data=blank_g,aes(x=hour_of_day,y=ymax),inherit.aes=FALSE)+
+        geom_text(data=day_labels %>% filter(example_label %in% labs_g),
+                  y=-Inf,vjust=-.5,aes(x=x,label=day_label,linetype=NULL),color="grey30",
+                  show.legend = F,size=4) +
+        scale_x_continuous(name="Hour ending (EST)",breaks=c(0,6,12,18,24))+
+        scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
+        scale_color_manual(name="",values=c(Total="black",Residential="#1b9e77",Commercial="#7570b3"))+
+        scale_linetype_manual(name="",values=c("solid","22"))+
+        facet_wrap(~season+example_label,nrow=2,scales="free_y",
+                   labeller=labeller(season=season_labels,example_label=label_wrap_gen(22)))+
+        theme(legend.position="bottom",strip.background=element_blank())+
+        ggtitle(paste0(to[scen],": Residential and Commercial Load on Summer and Winter Peak Days"),
+                subtitle="Same days as the seasonal peak-day plots (left label: first year, right label: last year).")
+      save_plot(paste0(graph_dir,"/example_peak_days_by_season_sector_",scen,"_",g,".jpg"),psector,
+                base_height = 7,base_width = 16,bg="white")
+    }
+  }
 }
 
 # example counties - monthly line plots --------------------------------------------------------
@@ -433,7 +507,7 @@ for (i in 1:length(county_hourly_examples_list)){
       ggplot(aes(x=hour_of_day))+
       geom_ribbon(aes(ymin=monthly_min_peak_day/1000,ymax=monthly_peak_day/1000,fill=factor(year)),alpha=.4)+
       geom_line(aes(y=monthly_mean/1000,color=factor(year)))+
-      xlab("EST")+
+      xlab("Hour ending (EST)")+
       scale_y_continuous(name="MWh",labels=comma_format(),limits=c(0,NA))+
       scale_color_brewer(name="",palette = "Dark2")+
       scale_fill_brewer(name="",palette = "Dark2")+

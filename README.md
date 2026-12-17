@@ -50,6 +50,9 @@ If desired, calculate new disaggregation multipliers using the mapping files and
 [Disaggregation](#disaggregation):
 Generate the hourly, county-level results. Includes some diagnostic checks.
 
+[Household and Building Counts (optional)](#household-and-building-counts-optional):
+Estimate the number of households and commercial buildings with electric heating (and, for households, cooling) by state, year, and scenario.
+
 [Calculating Calibration Multipliers (optional)](#calculating-calibration-multipliers-optional):
 Calculate monthly, state-level calibration multipliers using EIA data and disaggregated Scout results for historical years. Not required if you want to use the multipliers that are used in the BSS data release.
 
@@ -84,7 +87,7 @@ The column names and descriptions for the unformatted disaggregation results are
 | Variable Name | Description | Data Type |
 |---------------|-------------|-----------|
 | `in.county` | County identifier (FIPS codes, e.g. G0400270, G5300010, G5300050) | String |
-| `timestamp_hour` | Hourly timestamp (ISO 8601 with ms) | Timestamp |
+| `timestamp_hour` | Hourly timestamp (ISO 8601 with ms), Eastern Standard Time, end of the hour; see [Hourly Timestamps](#hourly-timestamps) | Timestamp |
 | `turnover` | Scenario identifier | String |
 | `county_hourly_uncal_kwh` | Hourly electricity (uncalibrated), kWh/h | Float |
 | `county_hourly_cal_kwh` | Hourly electricity (calibrated), kWh/h | Float |
@@ -104,9 +107,10 @@ The disaggregated outputs can be converted to wide format for publication (`--co
 | `sector` | Building sector: com, res | String |
 | `scenario` | Scenario identifier | String |
 | `year` | Projection year | Integer |
-| `natural_gas.{end_use}.kwh` | Annual natural gas for the specified end-use, kWh | Float |
-| `electricity_uncal.{end_use}.kwh` | Annual electricity (uncalibrated) for the specified end-use, kWh | Float |
-| `electricity_cal.{end_use}.kwh` | Annual electricity (calibrated) for the specified end-use, kWh | Float |
+| `natural_gas.{end_use}.kwh` | Annual natural gas (uncalibrated) for the specified end-use, kWh | Float |
+| `natural_gas_calibrated.{end_use}.kwh` | Annual natural gas (calibrated) for the specified end-use (cooking, cooling, heating, water_heating, other), kWh | Float |
+| `electricity_uncalibrated.{end_use}.kwh` | Annual electricity (uncalibrated) for the specified end-use, kWh | Float |
+| `electricity_calibrated.{end_use}.kwh` | Annual electricity (calibrated) for the specified end-use, kWh | Float |
 | `propane.{end_use}.kwh` | Annual propane for the specified end-use, kWh | Float |
 | `biomass.{end_use}.kwh` | Annual biomass for the specified end-use, kWh | Float |
 | `other.{end_use}.kwh` | Annual consumption of other fuels for the specified end-use, kWh | Float |
@@ -117,14 +121,25 @@ The disaggregated outputs can be converted to wide format for publication (`--co
 |---------------|-------------|-----------|
 | `scenario` | Scenario identifier | String |
 | `county` | County identifier (FIPS codes, e.g. G0400270, G5300010, G5300050) | String |
-| `date_time` | Hourly timestamp (ISO 8601 with ms) | Timestamp |
+| `date_time` | Hourly timestamp (ISO 8601 with ms), Eastern Standard Time, end of the hour; see [Hourly Timestamps](#hourly-timestamps) | Timestamp |
 | `sector` | Building sector: com, res | String |
 | `year` | Projection year | Integer |
 | `state` | State abbreviation (e.g. AL, WA) | String |
-| `electricity uncal.{end use}.kwh` | Annual electricity (uncalibrated) for the specified end-use, kWh | Float |
-| `electricity cal.{end use}.kwh` | Annual electricity (calibrated) for the specified end-use, kWh | Float |
+| `uncal_{end_use}` | Hourly electricity (uncalibrated) for the specified end-use, kWh | Float |
+| `cal_{end_use}` | Hourly electricity (calibrated) for the specified end-use, kWh | Float |
+| `uncal_natural_gas_{end_use}` | Hourly natural gas (uncalibrated) for the specified end-use (cooking, cooling, heating, water_heating, other), kWh | Float |
+| `cal_natural_gas_{end_use}` | Hourly natural gas (calibrated) for the specified end-use (cooking, cooling, heating, water_heating, other), kWh | Float |
 
 **Table 4:** Hourly county-level results in publication format
+
+### Hourly Timestamps
+
+- **Time zone:** All hourly results are in Eastern Standard Time (UTC-5) for every county, all year, with no daylight saving time. ResStock and ComStock time series use EST, and the workflow does not convert time zones. For a county in another time zone, subtract 1 hour for Central, 2 for Mountain and 3 for Pacific to get local standard time.
+- **Hour ending:** `timestamp_hour` (and `date_time` in the publication format) marks the end of the hour. The value at 2018-01-01 01:00 is the energy for 00:00-01:00. To get the hour of day or the day a value belongs to, subtract one hour first; otherwise the hour ending at midnight is counted in the next day.
+- **Year in `date_time`:** `date_time` is `timestamp_hour` (2018 weather) with the year replaced by the projection year.
+- **Known issue, 15-minute offset:** Each hour covers the 60 minutes ending 15 minutes before its label. ResStock and ComStock report 15-minute values stamped at the end of each interval (00:15 to 24:00). The hourly shares group the four values stamped in the same clock hour (:00, :15, :30 and :45) and label them with the next hour. So the value at 01:00 covers 23:45 the previous day to 00:45 instead of 00:00-01:00. This is not yet fixed; fixing it requires recalculating the hourly multipliers.
+- **Year boundary:** The 15-minute values stamped in the last hour of 2018 would be labeled 2019-01-01 00:00. They are labeled 2018-01-01 00:00 instead, so every year has 8,760 hours. With the offset above, the value at 2018-01-01 00:00 holds December 31, 22:45-23:45, and the value at 01:00 holds December 31, 23:45-24:00 plus January 1, 00:00-00:45.
+- **First hour of the year:** Commercial load in the first hour of January 1 is high in every end use (in Hennepin County, MN, about 20% above the next hour). This appears to come from the start of the ComStock simulation, not from real behavior.
 
 ## Installation and Environment Setup -- Python
 
@@ -348,7 +363,7 @@ Once you have Scout results, create the following folder structure
     ├── scout_json/
     └── scout_tsv_df/
   ```
-Copy the `results/<scenario_name>/ecm_results.json` file into `scout/scout_json/<scenario_name>.json`. This folder is `JSON_PATH` in the [configuration parameters](#configuration-parameters).
+Copy the `results/<scenario_name>/ecm_results.json` file into `scout/scout_json/<scenario_name>.json`. This folder is `SCOUT_IN_JSON` in the [configuration parameters](#configuration-parameters). Keeping each Scout vintage in its own folder (e.g. `scout/scout_json_111626` for the 2026-11-16 run) and pointing `SCOUT_IN_JSON` at it makes it easy to switch between vintages.
 
 Run `python bss_workflow.py --gen_scoutdata` to parse the Scout JSON, save a flattened TSV version to `scout/scout_tsv_df`, and register an AWS table.
 
@@ -452,6 +467,20 @@ To disaggregate the results from a Scout run, every measure that is used must be
 
 The `Config` class of `bss_workflow.py` centralizes all constants and runtime switches that control how to generate the county annual and hourly datasets — file paths, S3 settings, versioning, scenarios, and analysis. This ensures reproducibility and makes it easy to adapt runs without editing multiple functions. Note that it does not affect the `R` scripts that create the visualizations and calculate calibration multipliers.
 
+### Personal AWS Settings
+
+Each person who runs the workflow uses their own Athena database and S3 bucket. Create the database in Athena first. Then copy `.env.example` to `.env` and set:
+
+```
+BSS_DATABASE=your_athena_database
+BSS_BUCKET=your-s3-bucket
+BSS_DEST_BUCKET=bss-workflow
+```
+
+`.env` is git-ignored, so these settings stay out of the repository and don't need to be stashed between runs. Variables already set in your shell, or with `conda env config vars set BSS_DATABASE=...`, take precedence over `.env`. The workflow prints the database, bucket, and `DISAG_ID` it is using at the start of each run.
+
+Each run appends a record to `s3://{BSS_BUCKET}/{DISAG_ID}/run_manifest.json`. The record lists the steps that ran, the database and buckets, the Scout inputs, the scenarios, the years, and the git commit. `RUNS.md` gives a one-line summary of each published data version.
+
 ### Configuration Parameters
 
 | Parameter | Purpose in Workflow | Used By / Consumed In |
@@ -467,15 +496,16 @@ The `Config` class of `bss_workflow.py` centralizes all constants and runtime sw
 | `SCOUT_IN_JSON` | Directory for raw Scout JSON files. | Input to `scout_to_df`. |
 | `OUTPUT_DIR` | Aggregated results directory. | Downstream combination and QA. |
 | `EXTERNAL_S3_DIR` | S3 prefix for staging external tables. | `s3_create_table_from_tsv`, disaggregation multipliers. |
-| `DATABASE_NAME` | Athena database name. | All Athena queries. |
-| `DEST_BUCKET` | S3 bucket for bulk workflow outputs. | County results, disaggregation multipliers. |
-| `BUCKET_NAME` | Primary S3 bucket for configs and diagnostic CSVs. | Athena query outputs, staging. |
+| `DATABASE_NAME` | Athena database name. Set with `BSS_DATABASE` (see [Personal AWS Settings](#personal-aws-settings)). | All Athena queries. |
+| `DEST_BUCKET` | S3 bucket for publication-ready outputs. Set with `BSS_DEST_BUCKET`. | Wide tables, published parquet. |
+| `BUCKET_NAME` | Primary S3 bucket for intermediate and long results, configs, and the run manifest. Set with `BSS_BUCKET`. | Athena query outputs, staging. |
 | `SCOUT_RUN_DATE` | Tag of the Scout run date (YYYY-MM-DD). | Stamped in outputs as `scout_run`. |
 | `MULT_VERSION_ID` | Version identifier for disaggregation multipliers (e.g., 20250911). | S3 prefixes, table names. |
 | `DISAG_ID` | Version identifier for county annual and hourly results. | S3 prefixes, table names. |
 | `MULTIPLIERS_TABLES` | List of Athena table names for the calculated disaggregation multipliers. | County/hourly disaggregation. |
 | `BLDSTOCK_TABLES` | List of Athena table names for the BuildStock SDR. | Calculation of disaggregation multipliers. |
 | `TURNOVERS` | List of adoption scenarios. | Looped in `gen_scoutdata`, `gen_countydata`. |
+| `CALIB_TURNOVER` | Scenario with historical years (2020-2024) used to calculate calibration multipliers (e.g. `aeo_cal`). | `--calibrate` only. |
 | `YEARS` | Analysis years to disaggregate. | Looped in county/hourly disaggregation. |
 | `BASE_YEAR` | Base year for calculating percent differences. | Hourly visualizations. |
 | `US_STATES` | List of two-letter U.S. state abbreviations to disaggregate. | SQL templates with `{state}` placeholders. |
@@ -530,6 +560,8 @@ The Scout results can be disaggregated with a single command: `python bss_workfl
 Before running, check that
 - `MULTIPLIERS_TABLES` in the `Config` class contains the correct table names.
 - `TURNOVERS` in the `Config` class contains only the scenarios you want to run. The scenario keyword is the name of its JSON file. For example, data for the scenario "aeo" will be found in `aeo.json`.
+- `SCOUT_IN_JSON` points to the folder with the Scout JSONs and `SCOUT_RUN_DATE` matches that Scout run.
+- `DISAG_ID` is set to a new value when disaggregating a new Scout vintage, so the county tables from earlier runs are not overwritten. Note that the state-level Scout tables (`scout_annual_state_{turnover}`) and the wide Scout tables (`wide_scout_annual_state`, `wide_scout_annual_state_baseline`) are not versioned and will be replaced.
 - `US_STATES` and `YEARS` contain the states and years to disaggregate.
 - `CALIB_MULT_PATH` in the `Config` class to points to the appropriate [calibration multipliers](#calculating-calibration-multipliers-optional). The disaggregation reports calibrated and uncalibrated results, so if you want uncalibrated results or are performing the disaggregation to calculate new calibration multipliers, use the version that is present on the repo.
 - Any scenarios that do not have envelope measures are listed under "Scout scenario does NOT have envelope measures" in `gen_scoutdata`.
@@ -539,6 +571,44 @@ See [Tables 1 and 2](#output-schema) for the schemas of the outputs.
 ### Automated Quality Checks
 
 When performing the county hourly disaggregation, automatic checks are performed to confirm that the necessary disaggregation multipliers are defined and that the energy reaggregates to the raw Scout output. Files with the results of the checks can be found in `diagnostics`.
+
+## Household and Building Counts (optional)
+
+`hh_counts.py` estimates, for each state, year, and scenario, the number of residential heating units and commercial buildings, and how many of them have electric heating (and, for residential, cooling). It works directly from the Scout JSONs and is independent of the disaggregation: it does not need AWS and can be run at any time with `python hh_counts.py`.
+
+It reads `TURNOVERS` and `SCOUT_IN_JSON` from the `Config` class in `bss_workflow.py` (both must stay plain literal values), so it processes the same scenarios and Scout vintage as the disaggregation. Scenarios are processed in parallel; lower `N_WORKERS` at the top of the script if memory is tight (each worker holds one Scout JSON, up to ~2 GB). Besides the Scout JSONs, it uses `map_meas/com floor areas.csv` (commercial buildings by census division, building type, and year) and `map_meas/com state floor area shares.csv` (each state's share of its census division's floor area).
+
+Results are written to `agg_results` as `{scenario}_hh_counts.tsv` (Table 10) and `{scenario}_com_bldg_counts.tsv` (Table 11).
+
+| Column | Description | Type |
+|--------|-------------|------|
+| `year` | Projection year | Integer |
+| `state` | State abbreviation | String |
+| `heating_units_total` | Residential heating equipment units (Scout "Baseline Stock (units equipment)", Heating (Equip.)) | Float |
+| `heating_units_elec` | Heating units that are electric, including units switched to electricity by Scout measures | Float |
+| `cooling_units` | Heating units in homes with cooling | Float |
+| `share_elec_heat` | `heating_units_elec / heating_units_total` | Float |
+| `share_cooling` | `cooling_units / heating_units_total` | Float |
+| `scenario` | Scout scenario | String |
+
+**Table 10:** Residential counts (`{scenario}_hh_counts.tsv`)
+
+| Column | Description | Type |
+|--------|-------------|------|
+| `year` | Projection year | Integer |
+| `state` | State abbreviation | String |
+| `scenario` | Scout scenario | String |
+| `N_bldgs` | Commercial buildings, from the floor-area tables (the same in every scenario) | Float |
+| `N_bldgs_elec_heat` | Commercial buildings with electric heating | Float |
+
+**Table 11:** Commercial counts (`{scenario}_com_bldg_counts.tsv`)
+
+Method and limitations:
+- **Residential counts are heating equipment units, not households.** The script assumes one heating unit per household, but Scout's equipment stock is larger than the household count (e.g., ~146 million units nationally in 2026), so use the shares rather than the absolute counts where possible.
+- **Electric heating.** For each measure, all of its electric baseline stock counts as electric (same-fuel upgrades stay electric). For measures with no electric baseline stock, i.e., fuel switching to electricity, the stock that adopts the measure counts as electric. Dual-fuel heat pumps count as electric.
+- **Cooling (residential).** Each measure's baseline stock counts as having cooling, except for measures for homes without cooling (Scout measure names containing "No Cool"/"No Cooling"). For those, only the stock that adopts a heat pump gains cooling: electric heat pumps, and gas heat pumps (NGHP), which Scout models with gas cooling energy.
+- **Commercial.** Scout does not report commercial building counts. `N_bldgs` comes from the floor-area tables, and `N_bldgs_elec_heat` applies the electric share of Scout's commercial heating stock (TBtu heating served, using the same electric rule as residential) to `N_bldgs`.
+- These counts rely on Scout's "Measure Stock" metrics, which track stock turnover only in Scout runs from 2026-11 onward (Scout batch bss-v2). In earlier runs (bss-v1), they were near zero, so the counts do not capture fuel switching.
 
 ## Calculating Calibration Multipliers (optional)
 
@@ -552,15 +622,17 @@ The electricity consumption reported in the “Sales and revenue” spreadsheets
 
 where C is gross consumption, S is sales to ultimate customers, PVgen is small-scale monthly PV generation, and PVnet is net-metering PV energy sold back to the grid.
 
-Gross consumption by month, state, and sector for 2018-2024 is located in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`.
+Gross consumption by month, state, and sector for 2020-2024 is located in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`.
 
 ### Workflow Data
 
 In addition to the EIA data, the calibration requires data from historical years that has been disaggregated by the BSS workflow. To do this,
 
-1. Run Scout using historical years (2020-2024 for AEO 2025). This can be a simple scenario to keep computation and file sizes down.
-2. Disaggregate the Scout results to county hourly.
-3. Run `--calibrate` to calculate the calibration multipliers.
+1. Run Scout with a baseline scenario that reports historical years (2020-2024). This can be a simple scenario to keep computation and file sizes down. For the AEO 2026 runs this is `aeo_cal.json`, which reports 2020-2050. The regular `aeo.json` starts in 2026.
+2. Set `CALIB_TURNOVER` in the `Config` class to the name of that scenario's JSON file.
+3. Run `--calibrate`. It processes the `CALIB_TURNOVER` scenario for 2020-2024 (`--gen_scoutdata`, `--gen_county`, `--combine_county`), compares the result with the EIA data, and writes `map_meas/calibration_multipliers.tsv`. It ignores `TURNOVERS` and `YEARS`.
+
+Recalculate the calibration multipliers whenever the Scout baseline changes, for example a new AEO, or new baseline measures such as `(C) Ref. Case Data Centers`. Multipliers from an earlier vintage partly correct for load that the new baseline now models explicitly.
 
 ## Visualization
 
@@ -636,8 +708,8 @@ The command line arguments for `bss_workflow.py` specify which parts of the work
   - Use with `--gen_county`, `--gen_county_annual`, `--gen_county_hourly`, `--combine_county`, or `--gen_countyall` when you need to regenerate tables that were already built — for example after fixing a mapping issue or re-running with updated Scout data.
 
 - `--calibrate`
-  - Calculate new calibration multipliers for electricity and natural gas. Requires `YEARS` to have years with data in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`.
-  - Run after `--gen_county` if there have been significant changes to disaggregation multipliers or the measure or envelope maps.
+  - Calculate new calibration multipliers for electricity and natural gas. Disaggregates the `CALIB_TURNOVER` scenario for 2020-2024, the years with data in `map_meas/eia_gross_consumption_by_state_sector_year_month.csv`, and overrides `TURNOVERS` and `YEARS` for this step only.
+  - Run before `--gen_countyall` (or `--combine_county`) when the Scout baseline changes, or after significant changes to disaggregation multipliers or the measure or envelope maps, so the new multipliers get applied.
 
 - `--combine_county`
   - Consolidates the tables for the year and sector combinations created by `--gen_county` into two tables per scenario: one with annual county-level results and one with hourly county-level results. See [Tables 1 and 2](#output-schema) for the variables present in each.
@@ -674,6 +746,7 @@ The command line arguments for `bss_workflow.py` specify which parts of the work
 - `--bssbucket_parquetmerge`
   - Publishes and merges parquet folders in BSS buckets; also exports wide Scout parquet.
   - Use when you want fully merged state-level parquet deliverables.
+  - Both this and `--bssbucket_insert` skip publication tables that already exist, so a rerun after a failure only builds what is missing. Add `--force` to drop every table and delete its folder under `{PUBLISH_VERSION}/county_hourly/`, then publish again.
 
 - `--county_partition_mults`
   - Partitions disaggregation multipliers by county via UNLOAD; use for county-scoped multiplier exports.

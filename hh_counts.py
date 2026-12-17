@@ -1,56 +1,80 @@
 import os
+import ast
 import json
 import numpy as np
 import pandas as pd
+from concurrent.futures import ProcessPoolExecutor
 
 total_bldgs_cdiv = pd.read_csv('map_meas/com floor areas.csv')
 state_share_bldgs = pd.read_csv('map_meas/com state floor area shares.csv')
-scenarios = ['aeo','accel','fossil','state','brk','min_switch','high_switch','dual_switch','ref']
 
-def reshape_json(data, path=[]):
-    rows = []
-    if isinstance(data, dict):
-        for key, value in data.items():
-            new_path = path + [key]
-            rows.extend(reshape_json(value, new_path))
-    else:
-        rows.append(path + [data])
-    return rows
+# number of scenarios processed in parallel; each worker holds one Scout JSON in memory
+# (up to ~2 GB for the largest files), so lower this if memory is tight
+N_WORKERS = 4
+
+
+def read_workflow_config(names, path='bss_workflow.py'):
+    """Read literal settings from bss_workflow.Config without importing bss_workflow
+    (importing it loads boto3 and rpy2/R, which is slow and crashes outside the bss env)."""
+    tree = ast.parse(open(path).read())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Config')
+    found = {}
+    for node in cls.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in names:
+                    found[target.id] = ast.literal_eval(node.value)
+    missing = set(names) - set(found)
+    if missing:
+        raise KeyError(f"not found as literals in Config in {path}: {sorted(missing)}")
+    return found
+
+
+# scenarios and Scout JSON folder follow the main workflow so the counts match the current Scout vintage
+_cfg = read_workflow_config(['TURNOVERS', 'SCOUT_IN_JSON'])
+scenarios = _cfg['TURNOVERS']
+scout_json_dir = _cfg['SCOUT_IN_JSON']
+
+# the only parts of the Scout JSON the counts use; everything else is skipped while parsing
+STOCK_METRICS = {
+    'Baseline Stock (units equipment)',
+    'Measure Stock (units equipment)',
+    'Baseline Stock (TBtu heating served)',
+    'Measure Stock (TBtu heating served)',
+}
+STOCK_END_USES = {'Heating (Equip.)'}
 
 
 def scout_to_df_stock(filename):
-    new_columns = [
-            'meas', 'adoption_scn', 'metric',
-            'reg', 'bldg_type', 'end_use',
-            'fuel', 'year', 'value']
-    with open(f'{filename}', 'r') as fname:
+    """Flatten the heating stock metrics of a Scout JSON into one row per
+    meas/adoption_scn/metric/reg/bldg_type/end_use/fuel/year."""
+    with open(filename, 'r') as fname:
         json_df = json.load(fname)
     meas = list(json_df.keys())[:-1]
 
-    all_df = pd.DataFrame()
+    rows = []
     for mea in meas:
-        json_data = json_df[mea]["Markets and Savings (by Category)"]
+        for scn, by_metric in json_df[mea]["Markets and Savings (by Category)"].items():
+            for metric, by_reg in by_metric.items():
+                if metric not in STOCK_METRICS:
+                    continue
+                for reg, by_bldg in by_reg.items():
+                    for bldg, by_eu in by_bldg.items():
+                        for eu, by_fuel in by_eu.items():
+                            if eu not in STOCK_END_USES:
+                                continue
+                            for fuel, by_year in by_fuel.items():
+                                if isinstance(by_year, dict):
+                                    for year, value in by_year.items():
+                                        rows.append((mea, scn, metric, reg, bldg, eu, fuel, year, value))
+                                else:
+                                    # measures without a fuel key: by_fuel is year -> value; treat as Electric
+                                    rows.append((mea, scn, metric, reg, bldg, eu, 'Electric', fuel, by_year))
 
-        data_from_json = reshape_json(json_data)
-        
-        df_from_json = pd.DataFrame(
-                    data_from_json)
-        df_from_json['meas'] = mea
-        all_df = df_from_json if all_df.empty else pd.concat(
-            [all_df, df_from_json], ignore_index=True)
-        cols = ['meas'] + [col for col in all_df if col != 'meas']
-        all_df = all_df[cols]
-
-
-    all_df.columns = new_columns
-    
-    # fix measures that don't have a fuel key
-    to_shift = all_df[pd.isna(all_df['value'])]
-    to_shift.loc[:, 'value'] = to_shift['year']
-    to_shift.loc[:, 'year'] = to_shift['fuel']
-    to_shift.loc[:, 'fuel'] = 'Electric'
-
-    return(pd.concat([all_df[pd.notna(all_df['value'])],to_shift]))
+    return pd.DataFrame(rows, columns=[
+        'meas', 'adoption_scn', 'metric',
+        'reg', 'bldg_type', 'end_use',
+        'fuel', 'year', 'value'])
 
 
 # calculates the number of commercial buildings per state and the number of buildings with electric heating
@@ -79,20 +103,25 @@ def calc_com_buildings(df):
     fractions['baseline_total'] = fractions[baseline_cols].sum(axis=1)
 
 
-    fractions['eff_elec'] = np.where(
+    # Electric-heated stock, same rule as calc_hh_counts: a measure with electric baseline
+    # stock keeps it all electric (same-fuel upgrades stay electric); a measure without
+    # one (fuel switching) adds the stock that adopted it, which Scout keys under Electric.
+    # The old rule (electric baseline minus electric measure stock) relied on v1 Scout's
+    # near-zero measure stock for reference-case measures; in v2 measure stock follows
+    # stock turnover, so subtracting it removed nearly all electric heat by 2050.
+    fractions['elec_heat'] = np.where(
         fractions['Electric_Baseline Stock (TBtu heating served)'] > 0,
-        fractions['Electric_Baseline Stock (TBtu heating served)'] - 
-        fractions['Electric_Measure Stock (TBtu heating served)'],
-        0
+        fractions['Electric_Baseline Stock (TBtu heating served)'],
+        fractions['Electric_Measure Stock (TBtu heating served)']
     )
 
     fractions = (fractions
         .groupby(['reg', 'year', 'scenario'], as_index=False)
         .agg({
-            'eff_elec': 'sum',
+            'elec_heat': 'sum',
             'baseline_total': 'sum'
         })
-        .assign(share_elec=lambda x: x['eff_elec'] / x['baseline_total'])
+        .assign(share_elec=lambda x: x['elec_heat'] / x['baseline_total'])
     )
 
     nbldgs = (total_bldgs_cdiv
@@ -173,14 +202,23 @@ def calc_hh_counts(df, turnover):
         "(R) Ref. Case Resist. Heat, No Cooling (TS)"
     ]
     
+    # Measures for homes without cooling ("No Cool") that install a heat pump add cooling
+    # only for the adopting units (Measure Stock). For electric HPs those units sit
+    # under the Electric fuel key. Gas HPs (NGHP) also supply cooling (Scout gives them
+    # gas Cooling (Equip.) energy), but their units sit under Natural Gas. The other fuel
+    # rows of these measures are homes that did not adopt and still have no cooling.
+    # Scout uses specific fuel keys (Natural Gas, Propane, Distillate/Other, Biomass),
+    # never "Non-Electric", so test for "not Electric".
+    gas_hp = cool_wide['meas'].str.contains("NGHP", na=False)
+    adopts_cooling = (cool_wide['fuel'] == "Electric") | gas_hp
     cool_wide['cooling_units'] = np.where(
         cool_wide['meas'].isin(no_cool_meas),
         0,
         np.where(
-            cool_wide['no_cool'] & (cool_wide['fuel'] == "Electric"),
+            cool_wide['no_cool'] & adopts_cooling,
             cool_wide['Measure Stock (units equipment)'],
             np.where(
-                cool_wide['no_cool'] & (cool_wide['fuel'] == "Non-Electric"),
+                cool_wide['no_cool'],
                 0,
                 cool_wide['Baseline Stock (units equipment)']
             )
@@ -207,13 +245,18 @@ def calc_hh_counts(df, turnover):
 
 
 
-os.makedirs('agg_results', exist_ok=True)
-
-for scen in scenarios:
-    print(scen)
-    df = scout_to_df_stock(os.path.join('scout', 'scout_json', scen + '.json'))
+def run_scenario(scen, out_dir='agg_results'):
+    df = scout_to_df_stock(os.path.join(scout_json_dir, scen + '.json'))
     df['scenario'] = scen
-    hh = calc_hh_counts(df,scen)
-    hh.to_csv(os.path.join('agg_results', scen + '_hh_counts.tsv'), sep='\t', index = False)
+    hh = calc_hh_counts(df, scen)
+    hh.to_csv(os.path.join(out_dir, scen + '_hh_counts.tsv'), sep='\t', index=False)
     com_cust = calc_com_buildings(df)
-    com_cust.to_csv(os.path.join('agg_results', scen + '_com_bldg_counts.tsv'), sep='\t', index = False)
+    com_cust.to_csv(os.path.join(out_dir, scen + '_com_bldg_counts.tsv'), sep='\t', index=False)
+    return scen
+
+
+if __name__ == '__main__':
+    os.makedirs('agg_results', exist_ok=True)
+    with ProcessPoolExecutor(max_workers=min(N_WORKERS, len(scenarios))) as pool:
+        for scen in pool.map(run_scenario, scenarios):
+            print(scen)

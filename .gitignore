@@ -11,5 +11,8 @@ agg_results/**
 # Ignore scout folders
 scout/
 
+# per-user AWS settings (see .env.example)
+.env
+
 # temp cache
 __pycache__/

@@ -1,6 +1,6 @@
 CREATE TABLE wide_scout_annual_state_baseline
 WITH (
-    external_location = 's3://{dest_bucket}/{version}/wide/scout_annual_state_baseline/',
+    external_location = 's3://{dest_bucket}/{disag_id}/wide/scout_annual_state_baseline/',
     format = 'Parquet'
 ) AS
     WITH
@@ -44,10 +44,13 @@ WITH (
             turnover AS scenario,
             sector,
             LOWER(REGEXP_REPLACE(end_use, '[^A-Za-z0-9]+', '_')) AS eu,
-            SUM(county_hourly_cal_kwh)          AS cal_elec,
-            SUM(county_hourly_uncal_kwh)        AS uncal_elec1
+            -- rows cover all fuels, so each sum must select its own fuel
+            SUM(CASE WHEN fuel = 'Electric' THEN county_hourly_cal_kwh END)     AS cal_elec,
+            SUM(CASE WHEN fuel = 'Electric' THEN county_hourly_uncal_kwh END)   AS uncal_elec1,
+            SUM(CASE WHEN fuel = 'Natural Gas' THEN county_hourly_cal_kwh END)  AS cal_natural_gas
         FROM long_county_hourly_aeo_{disag_id}
         WHERE turnover = 'baseline'
+        AND fuel IN ('Electric', 'Natural Gas')
         GROUP BY "year", "in.state", turnover, sector, end_use
     ),
 
@@ -66,7 +69,8 @@ WITH (
             MAX(CASE WHEN sc.fuel_alias = 'uncal_elec'        THEN sc.state_ann_kwh END)     AS uncal_elec_val,
             -- MAX(CASE WHEN sc.fuel_alias = 'uncal_elec'   THEN sc.state_ann_kwh END)     AS uncal_elec_scout_val,
             MAX(hr.uncal_elec1) AS uncal_elec1_val,
-            MAX(hr.cal_elec)   AS cal_elec_val
+            MAX(hr.cal_elec)   AS cal_elec_val,
+            MAX(hr.cal_natural_gas) AS cal_natural_gas_val
         FROM scout_formatted sc
         FULL OUTER JOIN long_hourly_baseline hr
           ON sc.state   = hr.state
@@ -94,6 +98,7 @@ WITH (
             -- === COOLING ===
             -- MAX(CASE WHEN eu = 'cooling_equip_' THEN propane_val     END) AS "propane.cooling.kwh",
             MAX(CASE WHEN eu = 'cooling_equip_' THEN natural_gas_val END) AS "natural_gas.cooling.kwh",
+            MAX(CASE WHEN eu = 'cooling_equip_' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.cooling.kwh",
             -- MAX(CASE WHEN eu = 'cooling_equip_' THEN biomass_val     END) AS "biomass.cooling.kwh",
             -- MAX(CASE WHEN eu = 'cooling_equip_' THEN other_val       END) AS "other.cooling.kwh",
             MAX(CASE WHEN eu = 'cooling_equip_' THEN uncal_elec_val  END) AS "electricity_uncalibrated.cooling.kwh",
@@ -102,6 +107,7 @@ WITH (
             -- === HEATING ===
             MAX(CASE WHEN eu = 'heating_equip_' THEN propane_val     END) AS "propane.heating.kwh",
             MAX(CASE WHEN eu = 'heating_equip_' THEN natural_gas_val END) AS "natural_gas.heating.kwh",
+            MAX(CASE WHEN eu = 'heating_equip_' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.heating.kwh",
             MAX(CASE WHEN eu = 'heating_equip_' THEN biomass_val     END) AS "biomass.heating.kwh",
             MAX(CASE WHEN eu = 'heating_equip_' THEN other_val       END) AS "other.heating.kwh",
             MAX(CASE WHEN eu = 'heating_equip_' THEN uncal_elec_val  END) AS "electricity_uncalibrated.heating.kwh",
@@ -110,6 +116,7 @@ WITH (
             -- === WATER HEATING ===
             MAX(CASE WHEN eu = 'water_heating' THEN propane_val     END) AS "propane.water_heating.kwh",
             MAX(CASE WHEN eu = 'water_heating' THEN natural_gas_val END) AS "natural_gas.water_heating.kwh",
+            MAX(CASE WHEN eu = 'water_heating' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.water_heating.kwh",
             -- MAX(CASE WHEN eu = 'water_heating' THEN biomass_val     END) AS "biomass.water_heating.kwh",
             MAX(CASE WHEN eu = 'water_heating' THEN other_val       END) AS "other.water_heating.kwh",
             MAX(CASE WHEN eu = 'water_heating' THEN uncal_elec_val  END) AS "electricity_uncalibrated.water_heating.kwh",
@@ -142,6 +149,7 @@ WITH (
             -- === COOKING ===
             MAX(CASE WHEN eu = 'cooking' THEN propane_val     END) AS "propane.cooking.kwh",
             MAX(CASE WHEN eu = 'cooking' THEN natural_gas_val END) AS "natural_gas.cooking.kwh",
+            MAX(CASE WHEN eu = 'cooking' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.cooking.kwh",
             -- MAX(CASE WHEN eu = 'cooking' THEN biomass_val     END) AS "biomass.cooking.kwh",
             -- MAX(CASE WHEN eu = 'cooking' THEN other_val       END) AS "other.cooking.kwh",
             MAX(CASE WHEN eu = 'cooking' THEN uncal_elec_val  END) AS "electricity_uncalibrated.cooking.kwh",
@@ -158,6 +166,7 @@ WITH (
             -- === OTHER ===
             -- MAX(CASE WHEN eu = 'other' THEN propane_val     END) AS "propane.other.kwh",
             MAX(CASE WHEN eu = 'other' THEN natural_gas_val END) AS "natural_gas.other.kwh",
+            MAX(CASE WHEN eu = 'other' THEN cal_natural_gas_val END) AS "natural_gas_calibrated.other.kwh",
             -- MAX(CASE WHEN eu = 'other' THEN biomass_val     END) AS "biomass.other.kwh",
             MAX(CASE WHEN eu = 'other' THEN other_val       END) AS "other.other.kwh",
             MAX(CASE WHEN eu = 'other' THEN uncal_elec_val  END) AS "electricity_uncalibrated.other.kwh",
@@ -169,5 +178,5 @@ WITH (
 
     SELECT *
     FROM wide
-    WHERE "year" IN (2026,2030,2035,2040,2045,2050)
+    WHERE "year" IN ({years})
     ;

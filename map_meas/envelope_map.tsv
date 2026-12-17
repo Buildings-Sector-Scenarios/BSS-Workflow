@@ -75,3 +75,15 @@ meas	meas_separated	component
 (R) Bst. HP Pt. FS (Oth. Fs. Frn.) & Env.+	(R) Best HP Pt. FS (Other Fossil Furnace)	equipment
 (R) Ref. NG Furnace & AC & Env.++	(R) Ref. Case NG Furnace & AC	equipment
 (C) Bst. HP FS (RTU, NG Ht.) & Env.++	(C) Best HP FS (RTU, NG Heat)	equipment
+(R) Brk. HP Pt. FS (NG Frn.) & Env.++	(R) Brk. HP Pt. FS (NG Frn.) & Env.++	equipment + env
+(R) Brk. HP Pt. FS (Oth. Fs. Frn.) & Env.++	(R) Brk. HP Pt. FS (Oth. Fs. Frn.) & Env.++	equipment + env
+(R) Brk. HP Pt. FS (NG Boiler) & Env.++	(R) Brk. HP Pt. FS (NG Boiler) & Env.++	equipment + env
+(R) Bst. HP Pt. FS (NG Boiler) & Env.+	(R) Bst. HP Pt. FS (NG Boiler) & Env.+	equipment + env
+(C) Bst. HP Pt. FS (NG Boiler) & Env.+	(C) Bst. HP Pt. FS (NG Boiler) & Env.+	equipment + env
+(C) Bst. HP Pt. FS (RTU, NG Ht.) & Env.+	(C) Bst. HP Pt. FS (RTU, NG Ht.) & Env.+	equipment + env
+(R) Brk. HP Pt. FS (NG Frn.) & Env.++	(R) Brk. HP Pt. FS (NG Furnace)	equipment
+(R) Brk. HP Pt. FS (Oth. Fs. Frn.) & Env.++	(R) Brk. HP Pt. FS (Other Fossil Furnace)	equipment
+(R) Brk. HP Pt. FS (NG Boiler) & Env.++	(R) Brk. HP Pt. FS (NG Boiler)	equipment
+(R) Bst. HP Pt. FS (NG Boiler) & Env.+	(R) Best HP Pt. FS (NG Boiler)	equipment
+(C) Bst. HP Pt. FS (NG Boiler) & Env.+	(C) Best HP Pt. FS (NG Boiler)	equipment
+(C) Bst. HP Pt. FS (RTU, NG Ht.) & Env.+	(C) Best HP Pt. FS (RTU, NG Heat)	equipment
