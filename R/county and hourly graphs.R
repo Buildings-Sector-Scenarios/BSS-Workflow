@@ -383,6 +383,7 @@ save_plot(paste0(graph_dir,"/",filename_prefix,"county_peak_ratio_hist.jpg"),rat
 for (i in 1:length(county_hourly_examples_list)){
   with_ex_labels<-county_hourly_examples_list[[i]]%>% 
     filter(peak_source_turnover!="baseline",day_type=="monthly_peak_day") %>%
+    distinct() %>%  # drops repeated identical rows for a county that is an example of two types
     left_join(ns %>% select(in.county,county_name),by="in.county") %>%
     mutate(example_label=paste0(example_type,": ",county_name),
            day_of_month=day(date))
@@ -420,6 +421,7 @@ for (i in 1:length(county_hourly_examples_list)){
   scen <- names(county_hourly_examples_list)[i]
   with_ex_labels<-county_hourly_examples_list[[i]]%>%
     filter(peak_source_turnover!="baseline",day_type=="monthly_peak_day") %>%
+    distinct() %>%  # drops repeated identical rows for a county that is an example of two types
     left_join(ns %>% select(in.county,county_name),by="in.county") %>%
     mutate(example_label=paste0(example_type,": ",county_name),
            day_of_month=day(date))
@@ -503,6 +505,8 @@ for (i in 1:length(county_hourly_examples_list)){
   for (cty in unique(county_hourly_examples_list[[i]]$in.county)){
     monthly_examples<-county_hourly_examples_list[[i]] %>%
       filter(in.county==cty, (peak_source_turnover!="baseline" | is.na(peak_source_turnover)), turnover!="baseline") %>%
+      # a county that is an example of two types (e.g. Cold and Large decrease) has identical rows for each
+      distinct(year,month,hour_of_day,turnover,day_type,.keep_all=TRUE) %>%
       pivot_wider(names_from="day_type",values_from="county_hourly_kwh",id_cols=c("year","month","hour_of_day","turnover")) %>%
       ggplot(aes(x=hour_of_day))+
       geom_ribbon(aes(ymin=monthly_min_peak_day/1000,ymax=monthly_peak_day/1000,fill=factor(year)),alpha=.4)+

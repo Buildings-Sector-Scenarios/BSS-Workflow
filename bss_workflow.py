@@ -1270,6 +1270,7 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
         FROM hourly_data h
         INNER JOIN monthly_peak_min_days md
             ON h."in.county" = md."in.county"
+           AND h.example_type = md.example_type  -- a county can be an example of more than one type
            AND h.year = md.year
            AND month(h.hour_start) = md.month
            AND date_trunc('day', h.hour_start) = md.peak_day
@@ -1291,6 +1292,7 @@ def county_hourly_examples_60_days(s3_client, athena_client, cfg: Config, turnov
         FROM hourly_data h
         INNER JOIN monthly_peak_min_days md
             ON h."in.county" = md."in.county"
+           AND h.example_type = md.example_type  -- a county can be an example of more than one type
            AND h.year = md.year
            AND month(h.hour_start) = md.month
            AND date_trunc('day', h.hour_start) = md.min_peak_day
