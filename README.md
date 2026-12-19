@@ -703,6 +703,10 @@ The command line arguments for `bss_workflow.py` specify which parts of the work
   - Limits `--gen_mults`, `--gen_county`, `--gen_county_annual`, `--gen_county_hourly`, and `--gen_countyall` to the given sector(s). Accepts one or both, e.g. `--sectors res` or `--sectors res com`.
   - Useful for re-running just the sector that failed rather than redoing both.
 
+- `--turnovers SCENARIO [SCENARIO ...]` (default: all scenarios in `TURNOVERS`)
+  - Limits the run to the given scenario(s), e.g. `--turnovers agg_elec_dual` to re-run one corrected scenario. Combine with `--force` to replace its existing tables.
+  - `--convert_wide` still builds the wide Scout annual tables from all scenarios, because one table holds them all. `--calibrate` ignores this option.
+
 - `--force`
   - Drops the existing Athena table(s) and cleans the corresponding S3 folder(s) before regenerating, instead of skipping tables that already exist (or, for `--combine_county` with the `aeo` turnover, appending to them via `INSERT`).
   - Use with `--gen_county`, `--gen_county_annual`, `--gen_county_hourly`, `--combine_county`, or `--gen_countyall` when you need to regenerate tables that were already built — for example after fixing a mapping issue or re-running with updated Scout data.

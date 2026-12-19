@@ -67,7 +67,7 @@ class Config:
     # input/output file locations are set at the end of this class
 
     # data version identifiers
-    SCOUT_RUN_DATE = "2026-12-16"       # identifier for the Scout result vintage
+    SCOUT_RUN_DATE = "2026-12-17"       # identifier for the Scout result vintage
     VERSION_ID = "20260722"
     DISAG_ID = "20261216"               # identifier for disaggregated energy data (v2: 20261123, v1.1: 20260729)
     WEATHER = "amy"
@@ -114,6 +114,7 @@ class Config:
     # TURNOVERS = ["aeo", "ref", "brk", "accel", "fossil", "state","dual_switch", "high_switch", "min_switch"]
     # v2 (Scout batch/bss-v2, run 2026-11-16); aeo_cal is used only for calibration (see opts.calibrate)
     TURNOVERS = ["aeo", "ref", "fossil", "first_cost", "agg", "agg_elec", "agg_elec_dual", "agg_elec_hdc", "agg_neutral"]
+    ALL_TURNOVERS = TURNOVERS   # full list; stays complete when --turnovers narrows TURNOVERS for one run
     CALIB_TURNOVER = "aeo_cal"  # Scout run with historical years (2020-2024) for calibration
     # TURNOVERS = ["aeo_010926"]
     # TURNOVERS = ['brk_010926']
@@ -176,7 +177,7 @@ class Config:
     CALIB_MULT_PATH = os.path.join(MAP_MEAS_DIR, "calibration_multipliers.tsv")
     EIA_GROSS_PATH = "map_meas/eia_gross_consumption_by_state_sector_year_month.csv"    # file with monthly EIA electricity and gas consumption
     SCOUT_OUT_TSV = "scout/scout_tsv"         # location where transformed Scout files will be saved as TSV
-    SCOUT_IN_JSON = "scout/scout_json_121626"     # location of raw JSON files from Scout (v2: scout/scout_json_111626, v1.1: scout/scout_json)
+    SCOUT_IN_JSON = "scout/scout_json_121726"     # location of raw JSON files from Scout (v2.1 first run: scout/scout_json_121626, v2: scout/scout_json_111626, v1.1: scout/scout_json)
     OUTPUT_DIR = "agg_results"                # local folder for aggregated results
 
     # Measures whose gap-model portion (see GAP SPLIT in _calc_annual_common) should be
@@ -1737,7 +1738,8 @@ def convert_countyhourly_long_to_wide(s3_client, athena_client, cfg: Config, for
 
 def convert_scout_long_to_wide(s3_client, athena_client, cfg: Config, force: bool = False):
     sql_dir = "data_conversion"
-    turnovers = cfg.TURNOVERS
+    # One table holds every scenario, so always build it from the full list, even with --turnovers
+    turnovers = cfg.ALL_TURNOVERS
 
     # baseline
     baseline_table = "wide_scout_annual_state_baseline"
@@ -2814,6 +2816,9 @@ def main(opts):
     print(f"Athena database: {cfg.DATABASE_NAME} | bucket: {cfg.BUCKET_NAME} | DISAG_ID: {cfg.DISAG_ID}")
     if opts.max_workers:
         cfg.ATHENA_MAX_WORKERS = opts.max_workers
+    if opts.turnovers:
+        cfg.TURNOVERS = list(dict.fromkeys(opts.turnovers))
+        print(f"Limited to scenarios: {', '.join(cfg.TURNOVERS)}")
 
     if opts.create_json:
         convert_csv_folder_to_json("csv_raw", cfg.JSON_PATH)
@@ -2952,6 +2957,10 @@ if __name__ == "__main__":
     parser.add_argument("--sectors", nargs="+", choices=["res", "com"], default=["res", "com"],
                          help="Limit --gen_mults/--gen_county/--gen_county_annual/--gen_county_hourly/--gen_countyall "
                               "to the given sector(s) (default: both). Useful for re-running just the sector that failed.")
+    parser.add_argument("--turnovers", nargs="+", choices=Config.ALL_TURNOVERS, default=None, metavar="SCENARIO",
+                         help="Limit the run to the given scenario(s) (default: all in Config.TURNOVERS), e.g. to re-run one "
+                              "corrected scenario. --convert_wide still builds the wide Scout annual tables from all "
+                              "scenarios; --calibrate ignores this option.")
     parser.add_argument("--gen_county", action="store_true", help="Generate county data (annual + diagnostics, then hourly)")
     parser.add_argument("--gen_county_annual", action="store_true", help="Generate county annual data and run disaggregation diagnostics (fast; run before --gen_county_hourly)")
     parser.add_argument("--gen_county_hourly", action="store_true", help="Generate county hourly data (assumes annual tables already exist; slow)")
